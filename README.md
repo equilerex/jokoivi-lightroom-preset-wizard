@@ -31,7 +31,7 @@ In LightCraft: **File > Import Profiles & Presets**, then pick the files in `pre
 
 ## Setup
 
-Needs Python 3.10+ and LightCraft's command-line tool, `lightcraft-cli`. LightCraft's docs say its macOS (separate zip) and Linux downloads include it. Otherwise build it with Rust 1.95+ (about 20 minutes on 4 cores, once):
+Needs Python 3.10+ and LightCraft's command-line tool, `lightcraft-cli`. LightCraft's packaging puts it in the Windows installer, the Linux package and a separate macOS zip; nightly Windows builds leave it out. Otherwise build it with Rust 1.95+ (about 20 minutes on 4 cores, once):
 
 ```sh
 pip install -r requirements.txt
