@@ -291,8 +291,10 @@ def make_exe():
     """A real program LightCraft can start: its Other Editor setting takes no arguments."""
     from pip._vendor.distlib.scripts import ScriptMaker
     m = ScriptMaker(None, str(HERE)); m.clobber = True; m.variants = {""}; m.executable = str(Path(sys.executable).with_name("python.exe"))
-    m.script_template = f"import sys\nsys.path.insert(0, {str(HERE)!r})\nimport app\nif __name__ == '__main__': app.main()\n"
-    return m.make("Preset Wizard = app:main", {"gui": True})[0]
+    here = repr(str(HERE)).replace("%", "%%")  # the template goes through % formatting
+    m.script_template = f"import sys\nsys.path.insert(0, {here})\nimport app\nif __name__ == '__main__': app.main()\n"
+    made = Path(m.make("PresetWizard = app:main", {"gui": True})[0])  # distlib's names can't have spaces
+    return str(made.replace(made.with_name("Preset Wizard.exe")))
 
 
 def main(argv=None):
