@@ -408,6 +408,7 @@ def people_goals(faces, before, target):
     f = faces[0]; warm = 5 < f["h"] < 95; sat = f["C"] / f["L"]
     return {"up": up, "L": sum(lifts[i] for i in up) / len(up) if up else None,
             "sat": SKIN_SAT + max(0, sat - SKIN_SAT) * 0.35 if warm else None,  # keep some of the evening's warmth
+            "cooling": min(1, max(0, (f["h"] - 20) / 20)),  # cooling helps orange skin but turns pink skin magenta
             "sat_min": min(sat, SKIN_SAT) * 0.8, "max": max(FACE_MAX, f["L"]) + 4, "coloured_light": not warm and f["C"] > 4}
 
 
@@ -417,7 +418,7 @@ def people_step(s, m, goals, bw=False):
     if goals["sat"] and not bw:
         sat, cool, mix = faces[0]["C"] / faces[0]["L"], s.get("skin.cool", 0), s.get("skin.sat", 0)
         over = 100 * (sat - goals["sat"] if sat > goals["sat"] else min(0, sat - goals["sat_min"]))
-        if over > 1: new = {"skin.cool": round(min(1, cool + over * 0.07), 2), "skin.sat": round(max(-30, mix - over * 2))}
+        if over > 1: new = {"skin.cool": round(min(goals["cooling"], cool + over * 0.07 * goals["cooling"]), 2), "skin.sat": round(max(-30, mix - over * 2))}
         elif over < -1: new = {"skin.cool": round(max(0, cool + over * 0.07), 2), "skin.sat": round(min(30, mix - over * 6))}  # a look drained the skin
         if any(new[k] != s.get(k, 0) for k in new): off += abs(over)
     if goals["up"]:
@@ -445,6 +446,7 @@ def apply_people(r, s, faces, goals, wb):
 def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
     """Adjust exposure, highlights and the people in the photo until the render hits its goals without breaking. shoot(settings) -> measurements."""
     s, best = dict(start), None
+    most = 1.0 if before["L"]["p99"] > 70 else 2.0  # bright parts already: a dark subject (black dog, night), not an underexposed photo
     for _ in range(rounds):
         m = shoot(s)
         miss = target - m["lit"]
@@ -461,7 +463,7 @@ def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
         if not (blown and miss > 0 and (hl <= -40 or hot)):
             if abs(miss) >= 1.5: ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
         else: ev -= 0.2
-        s |= {"light.exposure": round(max(-1.5, min(2.0, ev)), 2), "light.highlights": round(hl)} | people
+        s |= {"light.exposure": round(max(-1.5, min(most, ev)), 2), "light.highlights": round(hl)} | people
     return best[1], best[2]
 
 
@@ -531,7 +533,8 @@ def cmd_auto(a):
         jobs = {ex.submit(auto_photo, p, out, a.variants, a.size, looks_dir): p for p in photos}
         for j in cf.as_completed(jobs):
             try: results.append(j.result()); print(f"done {jobs[j].name}", flush=True)
-            except (RecipeError, RuntimeError, OSError) as e: failed.append({"photo": str(jobs[j]), "error": str(e)[:400]}); print(f"FAILED {jobs[j].name}: {str(e)[:200]}")
+            except Exception as e:  # whatever goes wrong with one photo, the others carry on
+                failed.append({"photo": str(jobs[j]), "error": f"{type(e).__name__}: {e}"[:400]}); print(f"FAILED {jobs[j].name}: {type(e).__name__}: {str(e)[:200]}")
     results.sort(key=lambda r: r["photo"])
     (out / "report.json").write_text(json.dumps({"results": results, "failed": failed}, indent=1), encoding="utf-8")
     for i in range(0, len(results), 12):

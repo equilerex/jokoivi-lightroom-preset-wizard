@@ -60,6 +60,8 @@ class Recipes(unittest.TestCase):
         self.assertLess(abs(m["lit"] - 42), 1.5)
         s, m = w.fit(camera(38), base, {}, 42)  # can't reach 42 without clipping: settle below
         self.assertEqual(m["channel_clip%"], 0)
+        s, _ = w.fit(camera(99), base, {}, 60)  # bright parts already there: a dark subject, one stop at most
+        self.assertEqual(s["light.exposure"], 1.0)
 
     def test_dark_scenes_stay_dark(self):
         self.assertLess(w.target_lit({"lit": 30, "dark%": 60, "L": {"p90": 70}}), w.target_lit({"lit": 30, "dark%": 5, "L": {"p90": 70}}))
@@ -75,6 +77,8 @@ class Recipes(unittest.TestCase):
         orange, drained = [{"L": 50, "p90": 60, "C": c, "h": 50} for c in (12, 3)]
         step = lambda f, bw=False: w.people_step({}, {"faces": [f]}, goals(), bw)[0]
         self.assertGreater(step(orange)["skin.cool"], 0); self.assertLess(step(orange)["skin.sat"], 0)
+        pink = {"L": 50, "p90": 60, "C": 12, "h": 11}
+        self.assertEqual(w.people_step({}, {"faces": [pink]}, goals(**pink), False)[0]["skin.cool"], 0)
         self.assertGreater(step(drained)["skin.sat"], 0); self.assertEqual(step(orange, True), {})
 
     def test_people_values_become_a_valid_recipe(self):
