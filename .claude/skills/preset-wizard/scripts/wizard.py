@@ -337,7 +337,7 @@ def sheet(rows, labels, out, captions=None):
 
 # ---------- automatic presets ----------
 
-LOOKS = [Path(__file__).resolve().parents[4] / "looks", Path(__file__).resolve().parent / "looks"]  # in the repo, or next to a lone copy
+LOOKS = [d / "looks" for d in Path(__file__).resolve().parents]  # next to this file, or at the top of the repo
 
 
 def pick_looks(m, count):
