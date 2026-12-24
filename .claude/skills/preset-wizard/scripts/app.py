@@ -55,8 +55,8 @@ def selection():
         ids = lc.run("library.state")["selection"]["ids"]
         found, seen = [], set()
         for i in ids:
-            p = lc.run("photo.inspect", id=i); p = p.get("photo", p)
-            if p.get("path") and p["path"] not in seen: seen.add(p["path"]); found.append({"path": p["path"], "id": i})
+            path = (lc.run("photo.inspect", id=i).get("source") or {}).get("path")  # none for LightCraft's demo photos
+            if path and path not in seen: seen.add(path); found.append({"path": path, "id": i})
         return found
 
 
@@ -81,13 +81,13 @@ def add_copy(lc, item, variant):
     crop = lc.run("develop.get", id=src).get("crop")
     copy = lc.run("photo.virtualCopy", ids=[src], name=variant["look"])["ids"][0]
     lc.run("library.select", ids=[copy], active=copy)
-    if lc.run("photo.inspect", id=copy)["photo"]["edited"]:  # the previews start from the unedited photo; only the crop is kept
+    if lc.run("photo.inspect", id=copy).get("edited"):  # the previews start from the unedited photo; only the crop is kept
         lc.run("develop.reset", ids=[copy])
         if crop: lc.run("develop.merge", settings={"crop": crop}, label="Keep crop")
     rep = lc.run("preset.import", paths=[variant["preset"]])
     pid = rep["imported"][0]["id"] if rep.get("imported") else "user.xmp." + w.to_xmp(json.loads(Path(variant["recipe"]).read_text(encoding="utf-8")), variant["aspect"])[1].lower()
     lc.run("preset.apply", id=pid, ids=[copy])
-    lc.run("preset.delete", id=pid)
+    if rep.get("imported"): lc.run("preset.delete", id=pid)  # not when it was the person's own already
     return copy
 
 

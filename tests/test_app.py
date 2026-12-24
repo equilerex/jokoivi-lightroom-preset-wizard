@@ -50,11 +50,13 @@ class Window(unittest.TestCase):
 
 class LightCraft(unittest.TestCase):
     def test_an_edit_goes_on_a_copy_and_never_on_the_original(self):
-        lc = FakeLightCraft({"photo.virtualCopy": {"ids": [8]}, "photo.inspect": {"photo": {"edited": True}}, "develop.get": {"crop": {"rect": [0, 0, 1, .5]}},
+        lc = FakeLightCraft({"photo.virtualCopy": {"ids": [8]}, "library.state": {"selection": {"ids": [7, 9, 3]}},
+                             "photo.inspect": lambda p: {"edited": "2026-12-24T22:02:07", "source": {"type": "demo"} if p["id"] == 3 else {"type": "file", "path": "/p/x.jpg"}}, "develop.get": {"crop": {"rect": [0, 0, 1, .5]}},
                              "preset.import": {"imported": [{"id": "user.xmp.1"}]},
                              "catalog.query": {"photos": [{"id": 9, "path": "/p/x.jpg", "copyOf": 7, "deleted": False}, {"id": 7, "path": "/p/x.jpg", "copyOf": None, "deleted": False}]}})
         self.addCleanup(lc.server_close); self.addCleanup(lc.shutdown)
         old, a.LINK_PORT = a.LINK_PORT, lc.server_address[1]; self.addCleanup(setattr, a, "LINK_PORT", old)
+        self.assertEqual(a.selection(), [{"path": "/p/x.jpg", "id": 7}])  # a copy of the same file and a demo photo add nothing
         with a.Link() as link: self.assertEqual(a.add_copy(link, {"path": "/p/x.jpg"}, {"look": "Soft Film", "preset": "s.xmp"}), 8)
         calls = dict(lc.calls)
         self.assertEqual(calls["photo.virtualCopy"], {"ids": [7], "name": "Soft Film"})

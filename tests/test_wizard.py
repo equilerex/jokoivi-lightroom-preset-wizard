@@ -124,7 +124,8 @@ class LightCraft(unittest.TestCase):
         self.assertEqual({k: got.get(k) for k in want}, {k: float(v) for k, v in want.items()})
         s = res["develop.get"]
         self.assertAlmostEqual(s["curve"]["red"][0]["y"], 20 / 255)
-        self.assertEqual((s["wb"]["mode"], s["wb"]["temp"], s["wb"]["tint"]), ("custom", 7500.0, 5.0))
+        self.assertEqual((s["wb"]["mode"], s["wb"]["tint"]), ("custom", 5.0))
+        self.assertGreater(s["wb"]["temp"], 6600)  # warmth 10 is 6857 K in LightCraft 0.23 and 7500 K in 0.24
         sky, radial, lum = s["masks"]
         self.assertEqual([c["shape"]["kind"] for m in s["masks"] for c in m["components"]], ["sky", "linear", "radial", "luminanceRange"])
         self.assertEqual((sky["components"][1]["op"], sky["adjust"]["exposure"], sky["adjust"]["temp"]), ("intersect", -1.0, -20.0))

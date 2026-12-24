@@ -86,7 +86,7 @@ Tests: `python -m unittest discover tests`. With LightCraft available they also 
 
 ## Limits
 
-- Tested with LightCraft 0.24, which is alpha. Newer versions may render differently.
+- Tested with LightCraft 0.23 and 0.24, which are alpha. Versions render slightly differently: on JPEGs, 0.24 applies warmth more strongly. Automatic edits are measured with the version you have installed.
 - The presets haven't been tested in Adobe Lightroom. Expect the same direction, not the same pixels.
 - LightCraft's sky and subject masks are heuristics and sometimes miss.
 
