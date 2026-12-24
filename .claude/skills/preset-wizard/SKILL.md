@@ -19,7 +19,7 @@ When the user wants presets for photos or folders without steering each one, run
 
 `W auto PHOTO_OR_FOLDER... -o auto/NAME [--variants 4]`
 
-It corrects each photo by rendering and measuring, puts suitable looks on top, checks for clipping, and writes `presets/`, `recipes/`, contact sheets and `report.json`. Open the sheets once at the end and report photos that need more. It measures light, not content: it doesn't know what the subject is, and it keeps the camera's white balance. Use the jobs below only for photos it handles badly, for a hand-made edit, or for a new look.
+It corrects each photo by rendering and measuring, puts suitable looks on top, checks for clipping, and writes `presets/`, `recipes/`, contact sheets and `report.json`. Open the sheets once at the end and report photos that need more. It finds faces and corrects for them: it cools and desaturates skin that is too orange, restores skin colour that a look drained, brightens faces in shadow with a soft mask, and stops a lit face from blowing out. Strongly coloured light on a face (blue, green, magenta) is treated as a choice and kept. Without a face it judges light only and keeps the camera's white balance. It can't tell a deep skin tone from a shadowed one for certain, so face lifts are small on purpose: check them on the sheet. Use the jobs below only for photos it handles badly, for a hand-made edit, or for a new look.
 
 ## Which job is it?
 

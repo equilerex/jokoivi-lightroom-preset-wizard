@@ -11,7 +11,7 @@
 
 --auto runs LightCraft's Auto before the preset, as pressing Shift+A in the app would.
 
-Needs Python 3.10+, Pillow, numpy, and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
+Needs Python 3.10+, Pillow, numpy, OpenCV (for `auto` to find faces) and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
 Renders always go through the generated .xmp, so what you see is what the file does.
 """
 import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile, uuid
@@ -356,44 +356,136 @@ def target_lit(m):
     return lit
 
 
-def fit(shoot, before, start, target, rounds=4):
-    """Adjust exposure, then highlights and shadows, until the render hits its target without breaking. shoot(settings) -> measurements."""
+MODEL = Path(__file__).resolve().parent / "face_yunet.onnx"  # YuNet, MIT licence, from OpenCV's model zoo
+
+
+def find_faces(img):
+    """Main faces as [x, y, w, h] fractions of the photo, largest first. [] when there are none; None when OpenCV is missing."""
+    if find_faces_missing(): return None
+    import cv2
+    import numpy as np
+    from PIL import Image
+    im = Image.open(img).convert("RGB"); im.thumbnail((800, 800)); W, H = im.size
+    bgr = np.ascontiguousarray(np.asarray(im)[..., ::-1])
+    det = cv2.FaceDetectorYN.create(str(MODEL), "", (W, H), 0.7, 0.3, 50)
+    for gamma in (1, 0.5):  # faces in the dark show up once brightened
+        _, found = det.detect((255 * (bgr / 255.0) ** gamma).astype("uint8"))
+        if found is not None: break
+    else: return []
+    faces = sorted(([float(v) for v in (f[0] / W, f[1] / H, f[2] / W, f[3] / H)] for f in found), key=lambda f: -f[2] * f[3])
+    return [f for f in faces if f[2] * f[3] > max(0.0015, 0.25 * faces[0][2] * faces[0][3])][:4]
+
+
+def skin(img, faces):
+    """Lightness, chroma and hue of each face, without hair, eyes and shine."""
+    import numpy as np
+    lab = oklab(img)[1] * 100; H, W = lab.shape[:2]; Y, X = np.mgrid[:H, :W]; out = []
+    for x, y, w, h in faces:
+        px = lab[((X / W - x - w / 2) / (w * .36)) ** 2 + ((Y / H - y - h * .52) / (h * .36)) ** 2 < 1]
+        lo, hi = np.percentile(px[:, 0], [30, 90]); mid = px[(px[:, 0] >= lo) & (px[:, 0] <= hi)]
+        L, a, b = (float(v) for v in np.median(mid, axis=0))
+        out.append({"L": L, "p90": float(hi), "C": float(np.hypot(a, b)), "h": float(np.degrees(np.arctan2(b, a)) % 360)})
+    return out
+
+
+SKIN_SAT = 0.165  # chroma / lightness. Naturally lit skin, pale to deep, measures 0.06 to 0.17 at hue 36 to 66; orange rooms 0.2 and up
+FACE_MAX = 74     # lifting a dark room must not push a lit face past this
+
+
+def face_goal(f, light):
+    """How bright a face should get, given the change `light` the whole photo gets.
+    Well-lit deep skin measures as dark as underlit pale skin, so this stays small, and smaller still for a face with shape to its light."""
+    L = f["L"] + light
+    if L >= 46: return None
+    return L + min(8, (46 - L) * 0.5) * (0.5 if f["p90"] > f["L"] * 1.25 else 1)
+
+
+def people_goals(faces, before, target):
+    """What to correct for the people in a photo, or None."""
+    if not faces: return None
+    lifts = [face_goal(f, target - before["lit"]) for f in faces]
+    up = [i for i, g in enumerate(lifts) if g is not None and g - faces[i]["L"] > 1.5]
+    f = faces[0]; warm = 5 < f["h"] < 95; sat = f["C"] / f["L"]
+    return {"up": up, "L": sum(lifts[i] for i in up) / len(up) if up else None,
+            "sat": SKIN_SAT + max(0, sat - SKIN_SAT) * 0.35 if warm else None,  # keep some of the evening's warmth
+            "sat_min": min(sat, SKIN_SAT) * 0.8, "max": max(FACE_MAX, f["L"]) + 4, "coloured_light": not warm and f["C"] > 4}
+
+
+def people_step(s, m, goals, bw=False):
+    """Move the skin and face corrections in s towards the goals. Returns (new values, how far off)."""
+    new, off, faces = {}, 0, m["faces"]
+    if goals["sat"] and not bw:
+        sat, cool, mix = faces[0]["C"] / faces[0]["L"], s.get("skin.cool", 0), s.get("skin.sat", 0)
+        over = 100 * (sat - goals["sat"] if sat > goals["sat"] else min(0, sat - goals["sat_min"]))
+        if over > 1: new = {"skin.cool": round(min(1, cool + over * 0.07), 2), "skin.sat": round(max(-30, mix - over * 2))}
+        elif over < -1: new = {"skin.cool": round(max(0, cool + over * 0.07), 2), "skin.sat": round(min(30, mix - over * 6))}  # a look drained the skin
+        if any(new[k] != s.get(k, 0) for k in new): off += abs(over)
+    if goals["up"]:
+        short = goals["L"] - sum(faces[i]["L"] for i in goals["up"]) / len(goals["up"])
+        ev = round(min(0.7, max(0, s.get("face.exposure", 0) + short / 12)), 2)
+        if abs(short) > 1.5 and ev != s.get("face.exposure", 0): new["face.exposure"] = ev; off += abs(short)
+    return new, off
+
+
+def apply_people(r, s, faces, goals, wb):
+    """Turn the skin.* and face.* values in s into recipe settings, white balance and a face mask."""
+    r = r | {"settings": r["settings"] | {k: v for k, v in s.items() if v and not k.startswith(("skin.", "face."))}}
+    if s.get("skin.sat") and not r.get("bw"):
+        for band, part in (("orange", 1), ("red", 0.7)):
+            k = f"mixer.{band}.sat"; r["settings"][k] = max(-60, round(r["settings"].get(k, 0) + s["skin.sat"] * part))
+    if s.get("skin.cool"):
+        r["wb"] = {"kelvin": round(wb["temp"] * (1 - 0.2 * s["skin.cool"])), "tint": wb["tint"]} if wb else {"warmth": round(-15 * s["skin.cool"], 1)}
+    if s.get("face.exposure"):
+        shapes = [{"type": "radial", "center": [round(x + w / 2, 4), round(y + h * .48, 4)], "radius": [round(w * .9, 4), round(h * .8, 4)], "feather": 80}
+                  for x, y, w, h in (faces[i] for i in goals["up"])]
+        r["masks"] = [{"name": "Faces", "shapes": shapes, "adjust": {"exposure": s["face.exposure"]}}]
+    return r
+
+
+def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
+    """Adjust exposure, highlights and the people in the photo until the render hits its goals without breaking. shoot(settings) -> measurements."""
     s, best = dict(start), None
     for _ in range(rounds):
         m = shoot(s)
         miss = target - m["lit"]
-        blown = m["channel_clip%"] > before["channel_clip%"] + 2 or m["white_clip%"] > before["white_clip%"] + 0.5
+        hot = bool(goals) and m["faces"][0]["L"] > goals["max"]
+        blown = m["channel_clip%"] > before["channel_clip%"] + 2 or m["white_clip%"] > before["white_clip%"] + 0.5 or hot
         grey = before["L"]["p99"] > 85 and m["L"]["p99"] < before["L"]["p99"] - 8
-        score = abs(miss) + (15 if blown else 0) + (15 if grey else 0)
+        people, off = people_step(s, m, goals, bw) if goals else ({}, 0)
+        score = abs(miss) + off + (15 if blown else 0) + (15 if grey else 0)
         if best is None or score < best[0]: best = (score, dict(s), m)
-        if abs(miss) < 1.5 and not blown and not grey: break
+        if abs(miss) < 1.5 and not off and not blown and not grey: break
         ev, hl = s.get("light.exposure", 0), s.get("light.highlights", 0)
         if grey: hl = min(0, hl + 10)
         elif blown: hl = max(-40, hl - 12)
-        if not (blown and miss > 0 and hl <= -40):
-            ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
+        if not (blown and miss > 0 and (hl <= -40 or hot)):
+            if abs(miss) >= 1.5: ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
         else: ev -= 0.2
-        s |= {"light.exposure": round(max(-1.5, min(2.0, ev)), 2), "light.highlights": round(hl)}
+        s |= {"light.exposure": round(max(-1.5, min(2.0, ev)), 2), "light.highlights": round(hl)} | people
     return best[1], best[2]
 
 
 def auto_photo(photo, out, count, size, looks_dir):
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
     base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
+    target = target_lit(before)
+    boxes = find_faces(base) or []; faces = skin(base, boxes)
+    if faces and target > before["lit"]: target = min(target, before["lit"] + max(0, FACE_MAX - faces[0]["L"]))
+    goals = people_goals(faces, before, target)
+    wb = lc_run(photo, ("develop.wb", {"mode": "asShot"}))["develop.wb"] if boxes and Path(photo).suffix.lower() in RAW_EXT else None
 
     def shooter(recipe, img):
         def shoot(s):
-            r = recipe | {"settings": recipe["settings"] | {k: v for k, v in s.items() if v}}
+            r = apply_people(recipe, s, boxes, goals, wb)
             check_recipe(r, r["name"])
             shoot.recipe = r
-            xmp, uid = write_xmp(r, work, aspect) if r["settings"] else (None, None)  # LightCraft refuses an empty preset
+            xmp, uid = write_xmp(r, work, aspect) if r["settings"] or "wb" in r or "masks" in r else (None, None)  # LightCraft refuses an empty preset
             render(photo, img, xmp, uid, size=size)
-            return measure(img, lit)
+            return measure(img, lit) | {"faces": skin(img, boxes)}
         return shoot
 
-    target = target_lit(before)
     start = {"light.shadows": 12 if before["L"]["p10"] < 15 else 0}
-    corr, _ = fit(shooter({"name": f"{stem} Correction", "kind": "photo", "settings": {}}, work / "correction.jpg"), before, start, target)
+    corr, _ = fit(shooter({"name": f"{stem} Correction", "kind": "photo", "settings": {}}, work / "correction.jpg"), before, start, target, 5, goals)
     done = []
     for look_id in pick_looks(before, 6):
         if len(done) == count: break
@@ -401,14 +493,21 @@ def auto_photo(photo, out, count, size, looks_dir):
         rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": look["settings"]}
         if look.get("bw"): rec["bw"] = True
         shoot = shooter(rec, img)
-        s, _ = fit(shoot, before, corr, target, rounds=3)
+        s, _ = fit(shoot, before, corr, target, 4 if goals else 3, goals, bool(rec.get("bw")))
         m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
         if w and len(done) + 6 - pick_looks(before, 6).index(look_id) > count:  # others left to take its place
             print(f"  {stem}: skipped {look['name']} ({'; '.join(w)})"); continue
         xmp, _ = write_xmp(shoot.recipe, out / "presets", aspect)
         (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(shoot.recipe, indent=1), encoding="utf-8")
-        done.append({"look": look["name"], "preset": str(xmp), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w})
-    return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "variants": done}
+        done.append({"look": look["name"], "preset": str(xmp), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w}
+                    | ({"face": {k: round(v, 1) for k, v in m["faces"][0].items()}, "people": {k: v for k, v in s.items() if v and k.startswith(("skin.", "face."))}} if faces else {}))
+    return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "variants": done} | (
+        {"faces": len(faces), "face_before": {k: round(v, 1) for k, v in faces[0].items()}, "coloured_light": goals["coloured_light"]} if faces else {})
+
+
+def find_faces_missing():
+    import importlib.util
+    return importlib.util.find_spec("cv2") is None
 
 
 def find_photos(paths):
@@ -425,6 +524,7 @@ def cmd_auto(a):
     if not looks_dir: raise RecipeError("looks folder not found next to wizard.py")
     photos = find_photos(a.photos)
     if not photos: raise RecipeError("no photos found")
+    if find_faces_missing(): print("OpenCV not installed: faces and skin won't be corrected (pip install opencv-python-headless)")
     out = Path(a.out); [(out / d).mkdir(parents=True, exist_ok=True) for d in ("presets", "recipes")]
     results, failed = [], []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
@@ -439,8 +539,10 @@ def cmd_auto(a):
         sheet([[r["original"]] + [v["render"] for v in r["variants"]] for r in rows], ["original"] + [f"variant {k + 1}" for k in range(n)], out / f"sheet-{i // 12 + 1}.jpg",
               [["" ] + [v["look"] for v in r["variants"]] for r in rows])
     for r in results:
-        print(f"{Path(r['photo']).name}: lit {r['lit_before']} -> target {r['target']}")
-        for v in r["variants"]: print(f"  {v['look']:<15} exposure {v['exposure']:+.2f}  lit {v['lit']}  {'; '.join(v['warnings']) or 'ok'}")
+        face = lambda f: f"face L {f['L']} chroma {f['C']} hue {f['h']}"
+        print(f"{Path(r['photo']).name}: lit {r['lit_before']} -> target {r['target']}" + (f"  {r['faces']} face(s), {face(r['face_before'])}" if "faces" in r else "")
+              + ("  coloured light on the face, colour left alone" if r.get("coloured_light") else ""))
+        for v in r["variants"]: print(f"  {v['look']:<15} exposure {v['exposure']:+.2f}  lit {v['lit']}  {face(v['face']) + ' ' + str(v['people']) + '  ' if 'face' in v else ''}{'; '.join(v['warnings']) or 'ok'}")
     print(f"{sum(len(r['variants']) for r in results)} presets in {out / 'presets'}, sheets in {out}")
     if failed: sys.exit(f"{len(failed)} photo(s) failed, see report.json")
 

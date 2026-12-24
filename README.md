@@ -12,7 +12,7 @@ Claude looks at your photo, writes an edit, **renders it with LightCraft's own e
 python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
 ```
 
-For every photo you get four `.xmp` presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. It needs no AI and no input. On 4 cores, nine photos took about a minute.
+For every photo you get four `.xmp` presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. It also finds faces (OpenCV, on your computer) to keep skin natural in orange light and to lift faces out of shadow. It needs no AI and no input. On 4 cores, nine photos took about a minute.
 
 `--variants 1` to `6` sets how many styles each photo gets. Add a recipe to `looks/` to change a style everywhere.
 

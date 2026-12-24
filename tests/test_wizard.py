@@ -65,6 +65,32 @@ class Recipes(unittest.TestCase):
         self.assertLess(w.target_lit({"lit": 30, "dark%": 60, "L": {"p90": 70}}), w.target_lit({"lit": 30, "dark%": 5, "L": {"p90": 70}}))
         self.assertEqual(w.target_lit({"lit": 60, "dark%": 0, "L": {"p90": 80}}), 60)
 
+    def test_faces_are_corrected_gently(self):
+        before = {"lit": 60}
+        def goals(**f): return w.people_goals([{"L": 60, "p90": 66, "C": 8, "h": 50} | f], before, 60)
+        self.assertEqual(goals()["up"], [])
+        self.assertLess(goals(L=35, p90=47, C=5)["L"] - 35, 3)  # well-lit deep skin keeps its tone
+        self.assertGreater(goals(L=35, p90=38, C=5)["L"] - 35, 4)  # flat and dark: in shadow
+        self.assertIsNone(goals(h=250, C=12)["sat"])  # blue stage light is a choice
+        orange, drained = [{"L": 50, "p90": 60, "C": c, "h": 50} for c in (12, 3)]
+        step = lambda f, bw=False: w.people_step({}, {"faces": [f]}, goals(), bw)[0]
+        self.assertGreater(step(orange)["skin.cool"], 0); self.assertLess(step(orange)["skin.sat"], 0)
+        self.assertGreater(step(drained)["skin.sat"], 0); self.assertEqual(step(orange, True), {})
+
+    def test_people_values_become_a_valid_recipe(self):
+        s = {"light.exposure": 0.5, "skin.cool": 0.5, "skin.sat": -10, "face.exposure": 0.4}
+        for wb, want in (({"temp": 5000, "tint": 3}, {"kelvin": 4500, "tint": 3}), (None, {"warmth": -7.5})):
+            r = w.apply_people(photo(settings={"mixer.orange.sat": -5}), s, [[.4, .2, .1, .2]], {"up": [0]}, wb)
+            w.check_recipe(r)
+            self.assertEqual((r["wb"], r["settings"]["mixer.orange.sat"], len(r["masks"][0]["shapes"])), (want, -15, 1))
+
+    @unittest.skipIf(w.find_faces_missing(), "no OpenCV")
+    def test_no_faces_in_a_plain_picture(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as t:
+            Image.linear_gradient("L").convert("RGB").save(Path(t) / "g.png")
+            self.assertEqual(w.find_faces(Path(t) / "g.png"), [])
+
     def test_names_are_escaped_and_uuid_follows_content(self):
         a, ua = w.to_xmp(photo(name='A & "B" <c>', settings={"light.exposure": 0.5}))
         self.assertEqual(desc(a).find(f"{CRS}Name/{RDF}Alt/{RDF}li").text, 'A & "B" <c>')
