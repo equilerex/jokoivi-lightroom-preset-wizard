@@ -21,7 +21,9 @@ When the user wants presets for photos or folders without steering each one, run
 
 It corrects each photo by rendering and measuring, puts suitable looks on top, checks for clipping, and writes `presets/`, `recipes/`, contact sheets and `report.json`. Open the sheets once at the end and report photos that need more. It finds faces and corrects for them: it cools and desaturates skin that is too orange, restores skin colour that a look drained, brightens faces in shadow with a soft mask, and stops a lit face from blowing out. Strongly coloured light on a face (blue, green, magenta) is treated as a choice and kept. Without a face it judges light only and keeps the camera's white balance. It can't tell a deep skin tone from a shadowed one for certain, so face lifts are small on purpose: check them on the sheet. Use the jobs below only for photos it handles badly, for a hand-made edit, or for a new look.
 
-If the user wants to click rather than chat, start the window: `python SCRIPTS/app.py [PHOTOS]` (`app.py` sits next to `wizard.py`). It shows the same automatic edits as cards and adds the chosen ones to LightCraft as virtual copies.
+If the user wants to click rather than chat, start the window: `python SCRIPTS/app.py [PHOTOS]` (`app.py` sits next to `wizard.py`). It shows the same automatic edits as cards and adds the chosen ones to LightCraft as virtual copies. It can also learn the user's styles from a folder of presets and put one style on a whole set, matched photo by photo (`styles.py`).
+
+When asked to refine learned styles, edit `styles/styles.json` next to `app.py`, only after the user agrees. Settings use the control names in `references/recipe.md`. Leave out `light.exposure` and white balance: those belong to one photo.
 
 ## Which job is it?
 

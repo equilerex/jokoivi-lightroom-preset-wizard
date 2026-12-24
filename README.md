@@ -14,6 +14,20 @@ python .claude/skills/preset-wizard/scripts/app.py
 
 Choose photos, get four finished edits of each, tick the ones you like. Save them as JPEGs or presets, or add them straight to LightCraft as virtual copies. Originals stay as they are.
 
+### One style for a whole set
+
+Under **Style**, choose what the set should follow:
+
+- **Match the photo I edited:** edit one photo in LightCraft, select the set and leave that photo active. The others get the same edit.
+- **Use a preset file:** any `.xmp`, `.lrtemplate` or `.lcpreset`.
+- **Your own styles:** click **Learn my style from my presets** and choose the folder. Presets that look alike become one style, up to six. This runs on your computer.
+
+Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. Masks aren't copied, and white balance is copied only from a photo you edited.
+
+**Copy a request for Claude** puts a text on your clipboard that asks Claude to name and refine the styles. The wizard itself sends nothing.
+
+### Icons and LightCraft
+
 On Windows, **Put shortcuts on my desktop** makes two icons, so you need the command only once:
 
 - **Preset Wizard** opens the window.
@@ -79,6 +93,7 @@ python .claude/skills/preset-wizard/scripts/wizard.py doctor
 | `.claude/skills/preset-wizard/references/` | Grading guidance and the recipe format |
 | `.claude/skills/preset-wizard/scripts/wizard.py` | Recipe to `.xmp`, renders, contact sheets, measurements |
 | `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
+| `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
 | `looks/` | Source recipes of the shipped looks |
 | `presets/` | Built `.xmp` files. Rebuild with `wizard.py build looks/*.json` |
 

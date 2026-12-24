@@ -8,6 +8,22 @@
   :root { color-scheme: dark; --bg: #1f1f1f; --panel: #2a2a2a; --line: #444; --text: #ececec; --soft: #b4b4b4; --pick: #f2b84b; }
   * { box-sizing: border-box }
   body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; min-height: 100vh; display: flex; flex-direction: column }
+  fieldset { border: 0; padding: 0; margin: 0 0 28px; min-width: 0 }
+  legend { font-size: 24px; font-weight: 600; padding: 0; margin-bottom: 12px }
+  .styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 12px }
+  .style { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-content: start; padding: 12px 14px; background: var(--panel); border: 2px solid transparent; border-radius: 8px; cursor: pointer }
+  .style:has(input:checked) { border-color: var(--pick) }
+  .style:has(input:focus-visible) { outline: 3px solid #8ec5ff; outline-offset: 2px }
+  .style:has(input:disabled) { cursor: default }
+  .style:has(input:disabled) strong { color: var(--soft) }
+  .style input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--pick) }
+  .style small { grid-column: 2; color: var(--soft); font-size: 13px }
+  .style button.plain { grid-column: 2; justify-self: start; padding: 0; border: 0; font-size: 13px }
+  .sw { grid-column: 2; display: flex; height: 16px; margin: 6px 0 4px; border-radius: 3px; overflow: hidden }
+  .sw i { flex: 1 }
+  #results.set { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 0 28px }
+  #results.set .cards { grid-template-columns: 1fr 1fr }
+  .how { padding: 0 10px 9px 36px; color: var(--soft); font-size: 13px }
   header { display: flex; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--line) }
   h1 { font-size: 16px; font-weight: 600; margin: 0 }
   #link { margin-left: auto; color: var(--soft); display: flex; align-items: center; gap: 8px }
@@ -25,6 +41,7 @@
   :focus-visible { outline: 3px solid #8ec5ff; outline-offset: 2px }
   .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
   .more { margin-top: 48px; padding-top: 20px; border-top: 1px solid var(--line) }
+  #work > .row { margin-bottom: 14px }
   progress { width: 100%; height: 6px; accent-color: var(--pick); display: block; margin: 8px 0 24px }
   section { margin-bottom: 36px }
   /* photos further down are laid out only when they come near */
@@ -58,8 +75,16 @@
 
 <main>
   <div id="start">
-    <h2>Which photos?</h2>
-    <p>You get four finished edits of each photo to choose from. Your originals aren't changed.</p>
+    <fieldset>
+      <legend>1. Style</legend>
+      <div class="styles" id="styles"></div>
+      <div class="row" style="margin-top:12px">
+        <button data-do="learn" id="learn">Learn my style from my presets</button>
+        <button class="plain" data-do="claude" id="claude" hidden>Copy a request for Claude to refine my styles</button>
+      </div>
+    </fieldset>
+    <h2 style="margin-top:0">2. Photos</h2>
+    <p id="what"></p>
     <div class="row">
       <button class="main" data-start="selection" id="fromSelection" hidden></button>
       <button data-start="folder">Choose a folder</button>
@@ -71,8 +96,8 @@
         <div class="row"><button data-do="launch" id="launch">Open LightCraft with the link</button></div>
       </div>
       <div id="linked" hidden>
-        <p>Want the six styles for any photo, without the per-photo correction?</p>
-        <div class="row"><button data-do="looks">Add the looks to LightCraft</button></div>
+        <p>Want the styles in LightCraft's own Presets panel too?</p>
+        <div class="row"><button data-do="looks">Add the styles to LightCraft</button></div>
       </div>
       <div class="row" id="desk" style="margin-top:12px"><button class="plain" data-do="shortcuts">Put shortcuts on my desktop</button></div>
     </div>
@@ -81,6 +106,7 @@
   <div id="work" hidden>
     <div class="row"><strong id="status" role="status"></strong><button id="stop" data-do="stop">Stop</button><button id="again">Other photos</button></div>
     <progress id="bar"></progress>
+    <p id="note"></p>
     <div id="failed" class="bad"></div>
     <div id="results"></div>
   </div>
@@ -93,6 +119,7 @@
   <button class="main" data-act="add" id="add">Add to LightCraft</button>
   <button data-act="jpegs">Save as JPEG</button>
   <button data-act="presets">Save as presets</button>
+  <button class="plain" id="all">Tick all</button>
   <button class="plain" id="clear">Clear</button>
 </div></footer>
 
@@ -108,7 +135,7 @@
 
 <script>
 const $ = id => document.getElementById(id), token = new URLSearchParams(location.search).get('t')
-const picked = new Set(); let state = {}, jobId, shown = new Set(), leftJob, big = null, sending = false
+const picked = new Set(); let state = {}, jobId, shown = new Set(), leftJob, big = null, sending = false, chosen = 'looks', drawnStyles = ''
 const img = (n, v) => `/img?t=${encodeURIComponent(token)}&j=${jobId}&n=${n}&v=${v}`
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`
 
@@ -126,7 +153,7 @@ function say(text, open) {
 }
 async function act(name, body = {}) {
   sending = true; draw()
-  try { const d = await call(name, body); if (d.message) say(d.message, ['jpegs', 'presets'].includes(name)); return true }
+  try { const d = await call(name, body); if (d.copy) await navigator.clipboard.writeText(d.copy); if (d.message) say(d.message, ['jpegs', 'presets'].includes(name)); return true }
   catch (e) { say(e.message) } finally { sending = false; refresh() }
 }
 
@@ -139,11 +166,38 @@ function card(r, v, k) {
   const key = `${r.n}:${k}`, box = el('input', { type: 'checkbox', checked: picked.has(key) }); box.dataset.key = key
   box.onchange = () => { box.checked ? picked.add(key) : picked.delete(key); draw() }
   const cap = el('span', { className: 'cap' }, box, v.look)
-  if (v.warnings.length) cap.append(el('span', { className: 'bad', textContent: 'check highlights and colour' }))
-  return el('label', { className: 'card' }, pic, cap, zoom)
+  if (v.warnings.length) cap.append(el('span', { className: 'bad', textContent: v.warnings.some(x => x.startsWith('brightness')) ? 'brightness differs from the set' : 'check highlights and colour' }))
+  return el('label', { className: 'card' }, pic, cap, ...(v.basics ? [el('div', { className: 'how', textContent: v.reference ? 'Reference for the set' : how(v.basics) })] : []), zoom)
+}
+const how = b => Object.entries(b).map(([k, x]) => `${k.split('.')[1][0].toUpperCase()}${k.split('.')[1].slice(1)} ${x > 0 ? '+' : '−'}${Math.abs(x)}`).join(', ') || 'No changes needed'
+
+function drawStyles() {
+  const h = state.hero, l = state.link || {}, list = [
+    { id: 'looks', name: 'Show me four looks', text: 'Four different finished edits of each photo.' },
+    { id: 'photo', name: 'Match the photo I edited', off: !h?.edited, text: h?.edited ? `The whole set follows your edit of ${h.name}, the active photo in LightCraft.` : l.on ? 'Edit one photo of the set in LightCraft and leave it active.' : 'Needs the link to LightCraft.' },
+    { id: 'file', name: 'Use a preset file', text: 'One of your presets on the whole set.' },
+    ...(state.styles || []).map((s, i) => ({ id: String(i), name: s.name, mine: true, swatches: s.swatches, title: s.from.join('\n'), text: `${s.name.toLowerCase() === s.text ? '' : s.text[0].toUpperCase() + s.text.slice(1) + '. '}From ${plural(s.count, 'preset', 'presets')}.` }))]
+  const key = JSON.stringify(list)
+  if (!list.some(s => s.id === chosen && !s.off)) { chosen = 'looks'; drawnStyles = '' }
+  if (key !== drawnStyles) {
+    drawnStyles = key; const focus = document.activeElement?.name === 'style'
+    $('styles').replaceChildren(...list.map(s => {
+      const r = el('input', { type: 'radio', name: 'style', value: s.id, disabled: !!s.off, checked: s.id === chosen, onchange: () => { chosen = s.id; draw() } })
+      const box = el('label', { className: 'style', title: s.title || '' }, r, el('strong', { textContent: s.name }))
+      if (s.swatches) box.append(el('span', { className: 'sw' }, ...s.swatches.map(c => { const i = el('i'); i.style.background = c; return i })))
+      box.append(el('small', { textContent: s.text }))
+      if (s.mine) { const b = el('button', { type: 'button', className: 'plain', textContent: 'Rename', onclick: e => { e.preventDefault(); const n = prompt('New name for this style', s.name); if (n) act('rename', { style: s.id, name: n }) } }); b.setAttribute('aria-label', `Rename ${s.name}`); box.append(b) }
+      return box
+    }))
+    if (focus) document.querySelector('[name=style]:checked')?.focus()
+  }
+  const t = state.learning
+  $('learn').textContent = t ? (t.total ? `Reading presets, ${t.done} of ${t.total}…` : 'Reading presets…') : state.styles?.length ? 'Learn again from another folder' : 'Learn my style from my presets'
+  $('claude').hidden = !state.styles?.length
+  $('what').textContent = (chosen === 'looks' ? 'Any photos. ' : 'Photos from one set, in similar light. Each gets the same style, with exposure, highlights, shadows, whites, blacks and vibrance adjusted so they match. ') + "Your originals aren't changed."
 }
 function draw() {
-  const j = state.job, l = state.link || {}, working = j && j.id !== leftJob
+  drawStyles(); const j = state.job, l = state.link || {}, working = j && j.id !== leftJob
   $('link').textContent = l.on ? 'Linked to LightCraft' : 'LightCraft not linked'; $('link').className = l.on ? 'on' : ''
   $('start').hidden = !!working; $('work').hidden = !working
   const s = $('fromSelection'); s.hidden = !l.on; s.disabled = !l.selected || sending
@@ -152,11 +206,12 @@ function draw() {
   for (const b of document.querySelectorAll('[data-start]:not(#fromSelection),[data-do]')) b.disabled = sending && b.id !== 'stop'
   if (!working) { $('bar2').hidden = true; return }
   if (jobId !== j.id) { jobId = j.id; shown.clear(); picked.clear(); $('results').replaceChildren() }
-  const status = j.running ? `Editing photo ${Math.min(j.done + 1, j.total)} of ${j.total}…` : j.results.length ? 'Tick the edits you like' : 'No edits were made'
+  $('results').className = j.set ? 'set' : ''; $('note').textContent = j.note; $('note').hidden = !j.note
+  const status = j.running ? (j.set && !j.done ? `Setting the style on a reference photo, then ${plural(j.total, 'photo', 'photos')}…` : `Editing photo ${Math.min(j.done + 1, j.total)} of ${j.total}…`) : j.results.length ? (j.set ? `${j.set}: untick any you don't want` : 'Tick the edits you like') : 'No edits were made'
   if ($('status').textContent !== status) $('status').textContent = status
   $('bar').max = j.total; $('bar').value = j.done; $('bar').hidden = !j.running; $('stop').hidden = !j.running; $('again').hidden = j.running
   for (const r of j.results) if (!shown.has(r.n)) {
-    shown.add(r.n)
+    shown.add(r.n); if (j.set) picked.add(`${r.n}:0`)
     const sec = el('section', {}, el('h3', { textContent: r.name }), el('div', { className: 'cards' }, card(r), ...r.variants.map((v, k) => card(r, v, k)))); sec.dataset.n = r.n
     $('results').insertBefore(sec, [...$('results').children].find(e => +e.dataset.n > r.n) || null)
   }
@@ -164,7 +219,7 @@ function draw() {
   $('bar2').hidden = !j.results.length
   $('count').textContent = picked.size ? `${picked.size} ticked` : 'Nothing ticked yet'
   for (const b of document.querySelectorAll('[data-act]')) b.disabled = !picked.size || sending
-  $('add').hidden = !l.on; $('clear').hidden = !picked.size
+  $('add').hidden = !l.on; $('clear').hidden = !picked.size; $('all').hidden = !j.set || picked.size === j.results.length
   if (sending) $('count').textContent = 'Working…'
 }
 async function refresh() { try { state = await call('state'); draw() } catch (e) { $('link').textContent = e.message; $('link').className = '' } }
@@ -182,10 +237,11 @@ $('big').onkeydown = e => { if (e.key === 'ArrowLeft') step(-1); if (e.key === '
 for (const t of [$('hold'), $('bigImg')]) { t.onpointerdown = () => drawBig(true); t.onpointerup = t.onpointerleave = t.onpointercancel = () => drawBig() }
 $('hold').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); drawBig(true) } }; $('hold').onkeyup = $('hold').onblur = () => big && drawBig()
 
-for (const b of document.querySelectorAll('[data-start]')) b.onclick = () => act('start', { source: b.dataset.start })
+for (const b of document.querySelectorAll('[data-start]')) b.onclick = () => { $('say').replaceChildren(); act('start', { source: b.dataset.start, style: chosen }) }
 for (const b of document.querySelectorAll('[data-do]')) b.onclick = () => act(b.dataset.do)
 for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => act(b.dataset.act, { keys: [...picked].map(k => k.split(':')) })
 $('again').onclick = () => { leftJob = jobId; draw() }
+$('all').onclick = () => document.querySelectorAll('[data-key]:not(:checked)').forEach(b => b.click())
 $('clear').onclick = () => { picked.clear(); document.querySelectorAll('[data-key]').forEach(b => b.checked = false); draw() }
 setInterval(refresh, 1500); refresh()
 </script>

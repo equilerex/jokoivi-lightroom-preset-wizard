@@ -15,10 +15,12 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import styles as st
 import wizard as w
 
 LINK_PORT = int(os.environ.get("LIGHTCRAFT_CONTROL_PORT", 7980))
 SAVE_DIR = Path(os.environ.get("PRESET_WIZARD_OUT") or Path.home() / "Pictures" / "Preset Wizard")
+STYLES = Path(os.environ.get("PRESET_WIZARD_STYLES") or HERE / "styles" / "styles.json")  # yours, never in the repo
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -60,6 +62,27 @@ def selection():
         return found
 
 
+def active():
+    """The active photo in LightCraft: {name, edited}, or None."""
+    with Link(5) as lc:
+        i = lc.run("library.state")["selection"].get("active")
+        p = lc.run("photo.inspect", id=i) if i is not None else {}
+        return {"name": p.get("file_name", ""), "edited": bool(p.get("edited"))} if (p.get("source") or {}).get("path") else None
+
+
+def edited_photo():
+    """(path, style) of the active photo in LightCraft, with the edit it has there."""
+    with Link(10) as lc:
+        i = lc.run("library.state")["selection"].get("active"); p = lc.run("photo.inspect", id=i) if i is not None else {}
+        path = (p.get("source") or {}).get("path")
+        if not path: raise Sorry("Click the photo you edited in LightCraft first.")
+        d = lc.run("develop.get", id=i); s, bw, lost = st.settings_of(lc.run("develop.controls"), d)
+    if not s and not bw: raise Sorry(f"{Path(path).name} has no edits yet. Edit it in LightCraft first, or pick another style.")
+    style = {"name": f"Like {Path(path).stem}", "settings": s, "bw": bw}
+    if d["wb"]["mode"] != "asShot": style["wb"] = {"kelvin": round(d["wb"]["temp"]), "tint": round(d["wb"]["tint"])}
+    return path, style, lost
+
+
 def same(a, b): return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
@@ -98,32 +121,64 @@ class App:
         self.token, self.lock = secrets.token_urlsafe(24), threading.RLock()
         self.given = [{"path": str(p)} for p in w.find_photos(given) if Path(p).is_file()] if given else []
         self.job, self.link, self.seen, self.busy = None, {"on": False, "selected": 0}, time.time(), 0
+        self.learning, self.hero, self.note = None, None, ""
+        try: self.styles = json.loads(STYLES.read_text(encoding="utf-8"))
+        except (OSError, ValueError): self.styles = []
         self.looks = next((d for d in w.LOOKS if d.is_dir()), None)
 
     def watch_link(self):
         while True:
             try:
-                with Link(5) as lc: self.link = {"on": True, "selected": len(lc.run("library.state")["selection"]["ids"])}
-            except Sorry: self.link = {"on": False, "selected": 0}
+                with Link(5) as lc: n = len(lc.run("library.state")["selection"]["ids"])
+                self.hero = active(); self.link = {"on": True, "selected": n}
+            except Sorry: self.link, self.hero = {"on": False, "selected": 0}, None
             except Exception: traceback.print_exc()
             time.sleep(1.5)
 
     def state(self):
         self.seen = time.time(); j = self.job
         return {"link": self.link, "given": len(self.given), "canLaunch": bool(w.installed("lightcraft.exe")), "windows": os.name == "nt", "saveDir": str(SAVE_DIR),
-                "job": j and {"id": j["id"], "total": j["total"], "done": j["done"], "running": j["running"], "results": [self.public(r) for r in j["results"]], "failed": j["failed"]}}
+                "styles": [{"name": s["name"], "text": s["text"], "count": len(s["from"]), "from": s["from"][:12], "swatches": s["swatches"]} for s in self.styles], "learning": self.learning, "hero": self.hero,
+                "job": j and {"id": j["id"], "total": j["total"], "done": j["done"], "running": j["running"], "set": j["set"], "note": j["note"], "results": [self.public(r) for r in j["results"]], "failed": j["failed"]}}
 
     @staticmethod
     def public(r):
-        return {"n": r["n"], "name": Path(r["path"]).name, "faces": r["faces"], "variants": [{"look": v["look"], "warnings": v["warnings"]} for v in r["variants"]]}
+        return {"n": r["n"], "name": Path(r["path"]).name, "faces": r["faces"], "variants": [{"look": v["look"], "warnings": v["warnings"], "basics": v.get("basics"), "reference": v.get("reference", False)} for v in r["variants"]]}
 
-    def start(self, items):
+    def start(self, items, style=None, hero=None, note=""):
         with self.lock:
             if self.job and self.job["running"]: raise Sorry("It's still working on the last photos.")
             if not items: raise Sorry("No photos found there.")
             out = HERE / "auto" / time.strftime("window-%Y%m%d-%H%M%S")
-            self.job = job = {"id": out.name, "out": out, "total": len(items), "done": 0, "running": True, "stop": False, "results": [], "failed": []}
-        threading.Thread(target=self.work, args=(job, items), daemon=True).start()
+            self.job = job = {"id": out.name, "out": out, "total": len(items), "done": 0, "running": True, "stop": False, "set": style["name"] if style else None, "note": note, "results": [], "failed": []}
+        threading.Thread(target=self.work_set if style else self.work, args=(job, items) + ((style, hero) if style else ()), daemon=True).start()
+
+    def work_set(self, job, items, style, hero):
+        def done(i, r, error):
+            with self.lock:
+                if r: job["results"].append(items[i] | {"n": i, "faces": r["faces"], "original": r["original"], "variants": r["variants"]}); job["results"].sort(key=lambda r: r["n"])
+                else: print(f"{items[i]['path']}: {error!r}", file=sys.stderr); job["failed"].append({"name": Path(items[i]["path"]).name, "why": "This file couldn't be opened."})
+                job["done"] += 1
+        try: st.match_set(items, style, job["out"], hero, done, lambda: job["stop"], jobs=workers())
+        except (Exception, SystemExit): traceback.print_exc(); job["failed"].append({"name": Path(hero).name if hero else "The set", "why": "The reference photo couldn't be worked on, so the set wasn't edited." if hero else "Something went wrong. Try again."})
+        finally: job["running"] = False
+
+    def style(self, key):
+        """What the person chose -> (style, reference photo, a note to show). None is four looks to choose from."""
+        if key in (None, "looks"): return None, None, ""
+        if key == "photo":
+            path, style, lost = edited_photo()
+            return style, path, "The masks on your reference photo weren't copied: they only fit that photo." if lost else ""
+        if key == "file":
+            f = ask("preset")
+            if not f: return False, None, ""
+            import tempfile
+            with tempfile.TemporaryDirectory() as t: ps, _ = st.read_presets(f[:1], t)
+            if not ps: raise Sorry("LightCraft couldn't read an edit from that preset.")
+            p = ps[0]; return {"name": p["name"], "settings": {k: v for k, v in p["settings"].items() if k != "light.exposure"}, "bw": p["bw"]}, None, "The preset's masks weren't copied." if "masks" in p["lost"] else ""
+        try: s = self.styles[int(key)]
+        except (ValueError, IndexError): raise Sorry("That style is no longer there.") from None
+        return {k: s[k] for k in ("name", "settings", "bw")}, None, ""
 
     def work(self, job, items):
         def one(n, item):
@@ -140,7 +195,7 @@ class App:
             finally:
                 with self.lock: job["done"] += 1
         try:
-            with cf.ThreadPoolExecutor(min(4, max(1, (os.cpu_count() or 2) // 3))) as ex: list(ex.map(one, range(len(items)), items))
+            with cf.ThreadPoolExecutor(workers()) as ex: list(ex.map(one, range(len(items)), items))
         finally: job["running"] = False
 
     def picked(self, keys):
@@ -150,12 +205,50 @@ class App:
 
     # actions: each returns the sentence to show
     def do_start(self, a):
-        src = a.get("source")
-        if src == "selection": return self.start(selection())
-        if src == "given": return self.start(self.given)
-        if src in ("folder", "files"):
-            paths = ask(src)
-            if paths: return self.start([{"path": str(p)} for p in w.find_photos(paths)])
+        src = a.get("source"); style, hero, note = self.style(a.get("style"))
+        if style is False: return  # the dialog was cancelled
+        if src == "selection": items = selection()
+        elif src == "given": items = self.given
+        else:
+            paths = ask(src) if src in ("folder", "files") else None
+            if not paths: return
+            items = [{"path": str(p)} for p in w.find_photos(paths)]
+        if hero:
+            items = [i for i in items if not same(i["path"], hero)]
+            if not items: raise Sorry("Select the rest of the set too: the active photo is the reference.")
+        return self.start(items, style, hero, note)
+
+    def do_learn(self, a):
+        if self.learning: raise Sorry("It's still reading your presets.")
+        paths = ask("presets")
+        if not paths: return
+        self.learning = {"done": 0, "total": 0}
+        try:
+            r = st.learn(paths, lambda done, total: setattr(self, "learning", {"done": done, "total": total}))
+        except w.RecipeError as e: raise Sorry(str(e)) from None
+        finally: self.learning = None
+        if not r["styles"]: raise Sorry("I found no presets with a style in that folder. Choose the folder that holds your .xmp or .lrtemplate files.")
+        self.styles = r["styles"]; self.save_styles(); used = sum(len(s["from"]) for s in r["styles"])
+        return (f"Read {count(r['presets'], 'preset', 'presets')} and found {count(len(r['styles']), 'style', 'styles')}, from {used} of them."
+                + (f" Masks in {r['lost']['masks']} were left out." if r["lost"]["masks"] else "")
+                + (f" {r['lost']['profile']} use an Adobe or camera profile that may look different in LightCraft." if r["lost"]["profile"] else ""))
+
+    def save_styles(self):
+        STYLES.parent.mkdir(parents=True, exist_ok=True); tmp = STYLES.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.styles, indent=1, ensure_ascii=False), encoding="utf-8"); tmp.replace(STYLES)
+
+    def do_rename(self, a):
+        name = str(a.get("name", "")).strip()[:40]
+        if name and 0 <= int(a["style"]) < len(self.styles): self.styles[int(a["style"])]["name"] = name; self.save_styles()
+
+    def do_claude(self, a):
+        """A request to paste into Claude. Nothing is sent from here."""
+        if not self.styles: raise Sorry("Let it learn your presets first.")
+        text = (f"Help me refine my photo editing styles for the Preset Wizard.\n\nThe styles are in {STYLES}. Each has a name, a short text, the presets it was learned from and LightCraft/Lightroom settings.\n"
+                + (f"My latest edited set is in {self.job['out']}: renders/N holds the original and the edits of each photo, recipes holds their settings. Look at the pictures.\n" if self.job and self.job["set"] else "")
+                + f"\n1. Give each style a short name that fits how it looks.\n2. Tell me what my editing habits are and where a style is muddled or overdone.\n3. Suggest small changes, and make them in that file only after I agree. Keep the file's structure and leave out light.exposure and white balance. The allowed settings and ranges are in FIELDS in {HERE / 'wizard.py'}.\n4. Check a changed style on a few of my photos with `wizard.py try`.\n")
+        return {"copy": text, "message": "Copied. Paste it into Claude Code on this computer. It will ask before opening your files."}
+
 
     def do_stop(self, a):
         if self.job: self.job["stop"] = True
@@ -182,11 +275,14 @@ class App:
 
     def do_looks(self, a):
         with Link() as lc: rep = lc.run("preset.import", paths=[self.six_looks()])
-        return f"Added {count(len(rep.get('imported', [])), 'look', 'looks')} to LightCraft's Presets panel." if rep.get("imported") else "The looks are already in LightCraft's Presets panel."
+        return f"Added {count(len(rep.get('imported', [])), 'preset', 'presets')} to LightCraft's Presets panel." if rep.get("imported") else "They're already in LightCraft's Presets panel."
 
     def six_looks(self):
         d = HERE / "auto" / "Preset Wizard looks"; d.mkdir(parents=True, exist_ok=True)
+        for f in d.glob("*.xmp"): f.unlink()  # made here, from older styles
         for f in self.looks.glob("*.json"): w.write_xmp(w.load_recipe(f), d)
+        for n, s in enumerate(self.styles, 1):
+            made, _ = w.write_xmp({"name": s["name"], "kind": "photo", "group": "My styles", "settings": s["settings"]} | ({"bw": True} if s["bw"] else {}), d); made.replace(d / f"mine-{n}.xmp")
         return str(d)
 
     def do_open(self, a):
@@ -222,15 +318,26 @@ def free(p):
     return q
 
 
+def workers(): return min(4, max(1, (os.cpu_count() or 2) // 3))
+
+
 def ask(kind):
     """The system's own file dialog, in its own process: tkinter wants a main thread."""
     code = ("import tkinter as t, tkinter.filedialog as f, json; r = t.Tk(); r.withdraw(); r.attributes('-topmost', True);"
-            + ("p = f.askdirectory(title='Choose a folder of photos'); print(json.dumps([p] if p else []))" if kind == "folder"
-               else "print(json.dumps(list(f.askopenfilenames(title='Choose photos'))))"))
+            + {"folder": "p = f.askdirectory(title='Choose a folder of photos'); print(json.dumps([p] if p else []))",
+               "files": "print(json.dumps(list(f.askopenfilenames(title='Choose photos'))))",
+               "presets": f"p = f.askdirectory(title='Choose the folder with your presets', initialdir={preset_folder()!r}); print(json.dumps([p] if p else []))",
+               "preset": f"p = f.askopenfilename(title='Choose a preset', initialdir={preset_folder()!r}, filetypes=[('Presets', '*.xmp *.lrtemplate *.lcpreset')]); print(json.dumps([p] if p else []))"}[kind])
     exe = Path(sys.executable); con = exe.with_name("python.exe")  # pythonw has no output to read
     out = subprocess.run([str(con if con.exists() else exe), "-c", code], capture_output=True, text=True, encoding="utf-8", env=os.environ | {"PYTHONIOENCODING": "utf-8"}, creationflags=NO_WINDOW)
     if out.returncode: raise Sorry("The file dialog couldn't be opened.")
     return json.loads(out.stdout or "[]")
+
+
+def preset_folder():
+    """Where Lightroom keeps presets, when it has been installed here."""
+    base = Path(os.environ.get("APPDATA") or Path.home() / "Library/Application Support") / "Adobe"
+    return next((str(p) for p in (base / "CameraRaw/Settings", base / "Lightroom/Develop Presets") if p.is_dir()), None)
 
 
 # ---------- the page ----------
@@ -272,7 +379,7 @@ def handler(app):
             app.busy += 1
             try:
                 body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)) or b"{}")
-                self.send(200, {"message": fn(body)})
+                r = fn(body); self.send(200, r if isinstance(r, dict) else {"message": r})
             except Sorry as e: self.send(409, {"error": str(e)})
             except (Exception, SystemExit) as e: traceback.print_exc(); self.send(500, {"error": f"That didn't work: {str(e)[:200]}"})
             finally: app.busy -= 1; app.seen = time.time()

@@ -231,7 +231,12 @@ def cli():
 
 
 def lc_run(photo, *cmds):
-    """Run LightCraft commands on one freshly imported photo; returns each command's result."""
+    """Run LightCraft commands on one freshly imported photo; returns each command's result, the last one's when a command repeats."""
+    return dict(lc_rows(photo, *cmds))
+
+
+def lc_rows(photo, *cmds):
+    """The same, as a list of (command, result)."""
     args = [cli(), "run", "--import", str(Path(photo).resolve())]
     for name, params in cmds:
         args += [name, json.dumps(params)]
@@ -240,7 +245,7 @@ def lc_run(photo, *cmds):
     bad = [f"{r['command']}: {r.get('error')}" for r in rows if not r.get("ok")]
     if bad or p.returncode or len(rows) < len(cmds):
         raise RuntimeError(f"{photo}: " + ("; ".join(bad) or p.stderr.strip()[-800:] or "LightCraft gave no result"))
-    return {r["command"]: r["result"] for r in rows}
+    return [(r["command"], r["result"]) for r in rows]
 
 
 def render(photo, out, xmp=None, uid=None, auto=False, size=None):
@@ -468,7 +473,7 @@ def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
         if abs(miss) < 1.5 and not off and not blown and not grey: break
         ev, hl = s.get("light.exposure", 0), s.get("light.highlights", 0)
         if grey: hl = min(0, hl + 10)
-        elif blown and not (hot and miss < 0): hl = max(-40, hl - 12)  # a hot face in a too bright photo only needs less exposure
+        elif blown and not (hot and miss < 0): hl = max(min(-40, start.get("light.highlights", 0)), hl - 12)  # a hot face in a too bright photo only needs less exposure
         if not (blown and miss > 0 and (hl <= -40 or hot)):
             if abs(miss) >= 1.5: ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
         else: ev -= 0.2
@@ -517,8 +522,9 @@ def auto_photo(photo, out, count, size, looks_dir):
 
 
 def find_faces_missing():
-    import importlib.util
-    return importlib.util.find_spec("cv2") is None
+    try: import cv2  # a plain import waits for another thread that is loading it; find_spec fails halfway through
+    except ImportError: return True
+    return False
 
 
 def find_photos(paths):
