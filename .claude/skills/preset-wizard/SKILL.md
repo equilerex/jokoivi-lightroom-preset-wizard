@@ -1,0 +1,51 @@
+---
+name: preset-wizard
+description: Edit photos and make reusable presets for LightCraft (Lightroom-compatible .xmp). Use when the user wants a photo graded, an auto edit or preset for a specific photo, a reusable look or preset pack, or a look matched to a reference image.
+---
+
+# Preset Wizard
+
+You are the editor. `scripts/wizard.py` turns your recipe into an `.xmp` preset, renders it with LightCraft's own engine and shows you the result. **Never hand over a preset you haven't looked at rendered.** Slider values guessed from a description are what makes AI presets bad.
+
+Run it from the repo root with `python .claude/skills/preset-wizard/scripts/wizard.py` (`W` below). Start with `W doctor`. If `lightcraft-cli` is missing, follow the README setup; don't fall back to unrendered presets.
+
+Read first:
+- [references/grading.md](references/grading.md): how to judge and build an edit
+- [references/recipe.md](references/recipe.md): recipe format, controls, and what LightCraft ignores
+
+## Which job is it?
+
+| The user wants | Kind | Rule |
+|---|---|---|
+| This photo to look great | `photo` | Anything goes: exposure, white balance, masks |
+| A look to use on many photos | `look` | Style only. Each photo keeps its own exposure and white balance |
+
+One preset can't do both. Exposure +0.7 rescues one dark photo and ruins the next, so the wizard refuses exposure and white balance in a `look`.
+
+## One photo
+
+1. `W analyze PHOTO -o work/NAME`, then **open the rendered original**. Write down, in one line each: the subject, the light (direction, quality, colour), what's wrong, what's worth exaggerating.
+2. Write **three recipes with different intentions**, not three strengths of one. For example: true to the scene, a mood, a bolder reading. Put the intention in `intent`.
+3. `W try -p PHOTO -r A.json B.json C.json -o work/NAME` and open `sheet.jpg`. Then open the most promising render on its own.
+   To put a shipped look on this photo, set `"base": "../looks/soft-film.json"` (path relative to the recipe) and add only the corrections this photo needs.
+4. Critique against the checklist in grading.md. Name the worst problem, change the one to three controls that cause it, and `try` again. Expect two to four rounds. Drop a direction that isn't working.
+5. Compare the finalist with the original once more. If the original is better anywhere, fix that.
+6. `W final PHOTO RECIPE -o out`. Give the user the `.xmp`, the JPEG, and two sentences on what you did and why. Offer the runner-up if it's close.
+
+## A reusable look
+
+1. Get 4 to 8 photos that **differ**: daylight, shade, dusk or night, skin, foliage, and a bright one. Ask for the user's own photos; a look tuned on one photo is a photo edit with a misleading name.
+2. Write the look as a `look` recipe.
+3. `W try -p PHOTOS... -r LOOK.json -o work/LOOK`. Use photos with sound exposure: a look styles, it doesn't rescue.
+4. Judge it on the **worst** photo in the sheet. It must be recognisably the same look on all of them and ugly on none. Fix with softer or narrower controls, not with exposure.
+5. Save the recipe in `looks/`, then `W build looks/LOOK.json -o presets`. Tell the user to fix exposure first, then apply the look, and that the Amount slider sets its strength.
+
+Don't recommend LightCraft's Auto (Shift+A) as the first step. In 0.24 it set contrast +68, highlights -66, shadows +52 and vibrance +30 on every photo we tried, varying only exposure, and turned well-exposed JPEGs grey.
+
+## Match a reference image
+
+Open the reference and measure the difference in black level, highlight roll-off, shadow and highlight tint, which colours are muted or shifted. Build that as a look. Copy the treatment, not the reference's exposure or subject colours.
+
+## Reading the measurements
+
+`try` prints lightness (L, 0 to 100) and warnings next to each render. A warning means "look here again": a night photo may be dark, a silhouette may have crushed blacks. Your eyes decide; the numbers stop you from missing clipping in a small render.

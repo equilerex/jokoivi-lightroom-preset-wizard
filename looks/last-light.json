@@ -1,0 +1,34 @@
+{
+  "name": "Last Light",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "The half hour before sunset: warm highlights, plum shadows, glowing oranges.",
+  "settings": {
+    "curve.master": [
+      [0, 6],
+      [60, 54],
+      [128, 131],
+      [196, 206],
+      [255, 251]
+    ],
+    "grading.shadows.hue": 285,
+    "grading.shadows.sat": 8,
+    "grading.midtones.hue": 35,
+    "grading.midtones.sat": 8,
+    "grading.highlights.hue": 42,
+    "grading.highlights.sat": 18,
+    "grading.blending": 65,
+    "grading.balance": 10,
+    "mixer.yellow.hue": -14,
+    "mixer.yellow.sat": -6,
+    "mixer.green.hue": -25,
+    "mixer.green.sat": -22,
+    "mixer.orange.lum": 6,
+    "mixer.blue.sat": -18,
+    "mixer.blue.lum": -6,
+    "mixer.red.hue": 6,
+    "vignette.amount": -12,
+    "vignette.midpoint": 40,
+    "vignette.feather": 85
+  }
+}

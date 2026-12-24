@@ -1,0 +1,48 @@
+<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"
+   crs:PresetType="Normal"
+   crs:Cluster=""
+   crs:UUID="90464C241D7B5F4B9914CC53078D89F1"
+   crs:SupportsAmount="True"
+   crs:SupportsColor="True"
+   crs:SupportsMonochrome="True"
+   crs:SupportsHighDynamicRange="True"
+   crs:SupportsNormalDynamicRange="True"
+   crs:SupportsSceneReferred="True"
+   crs:SupportsOutputReferred="True"
+   crs:Version="15.0"
+   crs:ProcessVersion="11.0"
+   crs:HasSettings="True"
+   crs:SplitToningShadowHue="+205"
+   crs:SplitToningShadowSaturation="+15"
+   crs:ColorGradeMidtoneHue="+40"
+   crs:ColorGradeMidtoneSat="+3"
+   crs:SplitToningHighlightHue="+38"
+   crs:SplitToningHighlightSaturation="+14"
+   crs:ColorGradeBlending="+45"
+   crs:SplitToningBalance="-10"
+   crs:HueAdjustmentGreen="+18"
+   crs:SaturationAdjustmentGreen="-30"
+   crs:HueAdjustmentYellow="-16"
+   crs:SaturationAdjustmentYellow="-12"
+   crs:HueAdjustmentBlue="-9"
+   crs:SaturationAdjustmentBlue="-12"
+   crs:SaturationAdjustmentPurple="-30"
+   crs:SaturationAdjustmentMagenta="-25"
+   crs:LuminanceAdjustmentOrange="+4"
+   crs:PostCropVignetteAmount="-14"
+   crs:PostCropVignetteMidpoint="+38"
+   crs:PostCropVignetteFeather="+85"
+   crs:GrainAmount="+12"
+   crs:GrainSize="+30"
+   crs:ToneCurveName2012="Custom">
+   <crs:Name><rdf:Alt><rdf:li xml:lang="x-default">Night Cinema</rdf:li></rdf:Alt></crs:Name>
+   <crs:Group><rdf:Alt><rdf:li xml:lang="x-default">JooKoi Looks</rdf:li></rdf:Alt></crs:Group>
+   <crs:ToneCurvePV2012><rdf:Seq><rdf:li>0, 4</rdf:li><rdf:li>40, 28</rdf:li><rdf:li>96, 88</rdf:li><rdf:li>160, 168</rdf:li><rdf:li>215, 224</rdf:li><rdf:li>255, 250</rdf:li></rdf:Seq></crs:ToneCurvePV2012>
+   <crs:ToneCurvePV2012Red><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Red>
+   <crs:ToneCurvePV2012Green><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Green>
+   <crs:ToneCurvePV2012Blue><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Blue>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>

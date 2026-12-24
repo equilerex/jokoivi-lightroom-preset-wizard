@@ -1,0 +1,36 @@
+{
+  "name": "Silver Print",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "Black and white with real blacks, open skin and dark skies.",
+  "bw": true,
+  "settings": {
+    "curve.master": [
+      [0, 3],
+      [50, 36],
+      [128, 130],
+      [200, 214],
+      [255, 252]
+    ],
+    "bw.red": 8,
+    "bw.orange": 18,
+    "bw.yellow": 12,
+    "bw.green": -8,
+    "bw.aqua": -24,
+    "bw.blue": -34,
+    "bw.purple": -12,
+    "bw.magenta": 4,
+    "grading.shadows.hue": 35,
+    "grading.shadows.sat": 4,
+    "grading.highlights.hue": 45,
+    "grading.highlights.sat": 3,
+    "effects.clarity": 12,
+    "effects.texture": 8,
+    "vignette.amount": -12,
+    "vignette.midpoint": 45,
+    "vignette.feather": 80,
+    "grain.amount": 22,
+    "grain.size": 30,
+    "grain.roughness": 50
+  }
+}

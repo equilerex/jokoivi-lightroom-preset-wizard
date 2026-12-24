@@ -1,0 +1,429 @@
+#!/usr/bin/env python3
+"""Preset Wizard: turn edit recipes (JSON) into XMP presets and see them rendered by LightCraft.
+
+  wizard.py doctor                                   find lightcraft-cli and check it runs
+  wizard.py analyze PHOTO... [-o DIR]                render unedited, print measurements
+  wizard.py build RECIPE... [-o DIR] [--photo P]     recipe JSON -> .xmp preset
+  wizard.py try -p PHOTO... -r RECIPE... -o DIR      render every recipe on every photo,
+        [--auto] [--size N]                          contact sheet + measurements + warnings
+  wizard.py final PHOTO RECIPE -o DIR [--auto]       .xmp preset + full-size JPEG
+
+--auto runs LightCraft's Auto before the preset, as pressing Shift+A in the app would.
+
+Needs Python 3.10+, Pillow, numpy, and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
+Renders always go through the generated .xmp, so what you see is what the file does.
+"""
+import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile, uuid
+from pathlib import Path
+from xml.sax.saxutils import quoteattr, escape
+
+BANDS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"]
+RAW_EXT = {".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".raf", ".rw2", ".orf", ".pef", ".srw", ".x3f", ".rwl"}
+
+
+class RecipeError(Exception):
+    pass
+
+
+def field_table():
+    """recipe control id -> (crs field, min, max). Names and ranges follow LightCraft's own control list."""
+    t = {}
+    def add(cid, crs, lo=-100, hi=100):
+        t[cid] = (crs, lo, hi)
+    add("light.exposure", "Exposure2012", -5, 5)
+    for n in ("contrast", "highlights", "shadows", "whites", "blacks"):
+        add(f"light.{n}", n.capitalize() + "2012")
+    add("effects.texture", "Texture"); add("effects.clarity", "Clarity2012"); add("effects.dehaze", "Dehaze")
+    add("color.vibrance", "Vibrance"); add("color.saturation", "Saturation")
+    for b in BANDS:
+        add(f"mixer.{b.lower()}.hue", f"HueAdjustment{b}")
+        add(f"mixer.{b.lower()}.sat", f"SaturationAdjustment{b}")
+        add(f"mixer.{b.lower()}.lum", f"LuminanceAdjustment{b}")
+        add(f"bw.{b.lower()}", f"GrayMixer{b}")
+    for n in ("Shadows", "Darks", "Lights", "Highlights"):
+        add(f"curve.{n.lower()}", f"Parametric{n}")
+    for zone, hue, sat, lum in (
+        ("shadows", "SplitToningShadowHue", "SplitToningShadowSaturation", "ColorGradeShadowLum"),
+        ("midtones", "ColorGradeMidtoneHue", "ColorGradeMidtoneSat", "ColorGradeMidtoneLum"),
+        ("highlights", "SplitToningHighlightHue", "SplitToningHighlightSaturation", "ColorGradeHighlightLum"),
+        ("global", "ColorGradeGlobalHue", "ColorGradeGlobalSat", "ColorGradeGlobalLum"),
+    ):
+        add(f"grading.{zone}.hue", hue, 0, 360); add(f"grading.{zone}.sat", sat, 0, 100); add(f"grading.{zone}.lum", lum)
+    add("grading.blending", "ColorGradeBlending", 0, 100); add("grading.balance", "SplitToningBalance")
+    add("vignette.amount", "PostCropVignetteAmount"); add("vignette.midpoint", "PostCropVignetteMidpoint", 0, 100)
+    add("vignette.roundness", "PostCropVignetteRoundness"); add("vignette.feather", "PostCropVignetteFeather", 0, 100)
+    add("vignette.highlights", "PostCropVignetteHighlightContrast", 0, 100)
+    add("grain.amount", "GrainAmount", 0, 100); add("grain.size", "GrainSize", 0, 100); add("grain.roughness", "GrainFrequency", 0, 100)
+    add("detail.sharpenAmount", "Sharpness", 0, 150); add("detail.sharpenRadius", "SharpenRadius", 0.5, 3)
+    add("detail.sharpenDetail", "SharpenDetail", 0, 100); add("detail.sharpenMasking", "SharpenEdgeMasking", 0, 100)
+    add("detail.nrLuminance", "LuminanceSmoothing", 0, 100); add("detail.nrColor", "ColorNoiseReduction", 0, 100)
+    add("calibration.shadowsTint", "ShadowTint")
+    for c in ("Red", "Green", "Blue"):
+        add(f"calibration.{c.lower()}Hue", f"{c}Hue"); add(f"calibration.{c.lower()}Sat", f"{c}Saturation")
+    return t
+
+
+FIELDS = field_table()
+CURVES = {"curve.master": "ToneCurvePV2012", "curve.red": "ToneCurvePV2012Red",
+          "curve.green": "ToneCurvePV2012Green", "curve.blue": "ToneCurvePV2012Blue"}
+LOCAL = {"exposure": ("LocalExposure2012", 4), "contrast": ("LocalContrast2012", 100), "highlights": ("LocalHighlights2012", 100),
+         "shadows": ("LocalShadows2012", 100), "whites": ("LocalWhites2012", 100), "blacks": ("LocalBlacks2012", 100),
+         "clarity": ("LocalClarity2012", 100), "texture": ("LocalTexture", 100), "dehaze": ("LocalDehaze", 100),
+         "temp": ("LocalTemperature", 100), "tint": ("LocalTint", 100), "saturation": ("LocalSaturation", 100),
+         "sharpness": ("LocalSharpness", 100), "noise": ("LocalLuminanceNoise", 100)}
+# Exposure correction and white balance belong to one photo. A look that sets them only fits the photo it was made on.
+NOT_IN_LOOKS = {"light.exposure", "light.contrast", "light.highlights", "light.shadows", "light.whites", "light.blacks",
+                "color.vibrance", "color.saturation"}
+
+
+def number(v, what, lo, hi):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+        raise RecipeError(f"{what}: expected a number, got {v!r}")
+    if not lo <= v <= hi:
+        raise RecipeError(f"{what}: {v} is outside {lo}..{hi}")
+    return v
+
+
+def load_recipe(path):
+    r = json.loads(Path(path).read_text(encoding="utf-8"))
+    if "base" in r:  # a photo recipe on top of a look: the photo's own values win
+        if r.get("kind") != "photo":
+            raise RecipeError(f"{path}: only a photo recipe can have a \"base\" look")
+        base = load_recipe(Path(path).parent / r.pop("base"))
+        if base.get("bw") and "bw" not in r: r["bw"] = True
+        r["settings"] = base.get("settings", {}) | r.get("settings", {})
+        r["masks"] = base.get("masks", []) + r.get("masks", [])
+    check_recipe(r, Path(path).name)
+    return r
+
+
+def check_recipe(r, where="recipe"):
+    if not isinstance(r.get("name"), str) or not r["name"].strip():
+        raise RecipeError(f"{where}: needs a \"name\"")
+    if r.get("kind") not in ("photo", "look"):
+        raise RecipeError(f"{where}: \"kind\" must be \"photo\" (one photo) or \"look\" (reusable)")
+    extra = set(r) - {"name", "group", "kind", "intent", "bw", "wb", "settings", "masks"}
+    if extra:
+        raise RecipeError(f"{where}: unknown keys {sorted(extra)}")
+    s = r.get("settings", {})
+    for k, v in s.items():
+        if k in CURVES:
+            if len(v) < 2 or any(len(p) != 2 for p in v):
+                raise RecipeError(f"{where}: {k} needs at least two [x, y] points")
+            for p in v:
+                number(p[0], f"{where}: {k}", 0, 255); number(p[1], f"{where}: {k}", 0, 255)
+            xs = [p[0] for p in v]
+            if xs != sorted(set(xs)):
+                raise RecipeError(f"{where}: {k} x values must increase")
+        elif k in FIELDS:
+            number(v, f"{where}: {k}", FIELDS[k][1], FIELDS[k][2])
+        else:
+            raise RecipeError(f"{where}: unknown control {k!r}")
+    if r["kind"] == "look":
+        bad = sorted(NOT_IN_LOOKS & set(s)) + (["wb"] if "wb" in r else [])
+        if bad:
+            raise RecipeError(f"{where}: a look can't set {', '.join(bad)}: those correct one photo and would overwrite its own values. "
+                              "Use curves, grading, mixer, calibration or effects")
+        if any(sh.get("type") in ("linear", "radial") for m in r.get("masks", []) for sh in m.get("shapes", [])):
+            raise RecipeError(f"{where}: a look can't use linear or radial masks: their position only fits one photo")
+    if "wb" in r and not ({"kelvin"} <= set(r["wb"]) <= {"kelvin", "tint"} or {"warmth"} <= set(r["wb"]) <= {"warmth", "tint"}):
+        raise RecipeError(f"{where}: wb is {{kelvin, tint?}} for raws or {{warmth, tint?}} for JPEGs")
+    for m in r.get("masks", []):
+        if not m.get("shapes") or not m.get("adjust"):
+            raise RecipeError(f"{where}: every mask needs \"shapes\" and \"adjust\"")
+        for k, v in m["adjust"].items():
+            if k not in LOCAL:
+                raise RecipeError(f"{where}: unknown mask adjustment {k!r} (known: {', '.join(LOCAL)})")
+            number(v, f"{where}: mask {k}", -LOCAL[k][1], LOCAL[k][1])
+
+
+def fmt(v):
+    return f"{v:+.6g}" if v else "0"
+
+
+def shape_xml(sh, aspect):
+    op = {"add": 0, "subtract": 1, "intersect": 2}[sh.get("op", "add")]
+    inv = bool(sh.get("invert"))
+    a = {"MaskActive": "true", "MaskBlendMode": op, "MaskInverted": str(inv).lower(), "MaskValue": 1}
+    kind = sh.get("type")
+    if kind in ("subject", "sky"):
+        a |= {"What": "Mask/Image", "MaskSubType": 1 if kind == "subject" else 2}
+    elif kind == "linear":  # full strength at `from`, fades to nothing at `to`
+        (fx, fy), (zx, zy) = sh["from"], sh["to"]
+        a |= {"What": "Mask/Gradient", "FullX": fx, "FullY": fy, "ZeroX": zx, "ZeroY": zy}
+    elif kind == "radial":  # center/radius as fractions of the photo's width and height
+        (cx, cy), (rx, ry) = sh["center"], sh["radius"]
+        # LightCraft reads a preset's ellipse as if the photo were 3:2. Undo that for this photo's shape.
+        long_ = max(aspect, 1.0)
+        ex, ey = rx * aspect / long_, ry / long_ * 1.5
+        a |= {"What": "Mask/CircularGradient", "Version": 2, "Flipped": str(not inv).lower(), "Angle": sh.get("angle", 0),
+              "Feather": sh.get("feather", 50), "Left": round(cx - ex, 6), "Right": round(cx + ex, 6),
+              "Top": round(cy - ey, 6), "Bottom": round(cy + ey, 6)}
+    elif kind == "luminance":  # [fade-in start, full from, full to, fade-out end], 0..1
+        lo = " ".join(f"{x:.6f}" for x in sh["range"])
+        attrs = " ".join(f"crs:{k}={quoteattr(str(v))}" for k, v in (a | {"What": "Mask/RangeMask"}).items())
+        return (f"<rdf:li><rdf:Description {attrs}><crs:CorrectionRangeMask crs:Version=\"3\" crs:Type=\"2\" "
+                f"crs:Invert=\"false\" crs:LumRange=\"{lo}\"/></rdf:Description></rdf:li>")
+    else:
+        raise RecipeError(f"unknown mask shape {kind!r}")
+    return "<rdf:li " + " ".join(f"crs:{k}={quoteattr(str(v))}" for k, v in a.items()) + "/>"
+
+
+def to_xmp(r, aspect=1.5):
+    """Recipe -> (xmp text, preset uuid). The uuid follows the content: LightCraft and Lightroom key presets by it."""
+    uid = uuid.uuid5(uuid.NAMESPACE_URL, json.dumps(r, sort_keys=True) + f"|{aspect:.3f}").hex.upper()
+    s = dict(r.get("settings", {}))
+    a = {"PresetType": "Normal", "Cluster": "", "UUID": uid, "SupportsAmount": "True", "SupportsColor": "True",
+         "SupportsMonochrome": "True", "SupportsHighDynamicRange": "True", "SupportsNormalDynamicRange": "True",
+         "SupportsSceneReferred": "True", "SupportsOutputReferred": "True", "Version": "15.0", "ProcessVersion": "11.0",
+         "HasSettings": "True"}
+    if "wb" in r:
+        w = r["wb"]
+        a["WhiteBalance"] = "Custom"
+        if "kelvin" in w:
+            a |= {"Temperature": int(w["kelvin"]), "Tint": fmt(w.get("tint", 0))}
+        else:
+            a |= {"IncrementalTemperature": fmt(w["warmth"]), "IncrementalTint": fmt(w.get("tint", 0))}
+    if r.get("bw"):
+        a["ConvertToGrayscale"] = "True"
+    for k, v in s.items():
+        if k in FIELDS:
+            a[FIELDS[k][0]] = fmt(v)
+    body = [f'<crs:Name><rdf:Alt><rdf:li xml:lang="x-default">{escape(r["name"])}</rdf:li></rdf:Alt></crs:Name>',
+            f'<crs:Group><rdf:Alt><rdf:li xml:lang="x-default">{escape(r.get("group", "Preset Wizard"))}</rdf:li></rdf:Alt></crs:Group>']
+    if any(c in s for c in CURVES):
+        a["ToneCurveName2012"] = "Custom"
+        for c, crs in CURVES.items():  # always all four: a partial set is ignored
+            pts = s.get(c, [[0, 0], [255, 255]])
+            body.append(f"<crs:{crs}><rdf:Seq>" + "".join(f"<rdf:li>{round(x)}, {round(y)}</rdf:li>" for x, y in pts) + f"</rdf:Seq></crs:{crs}>")
+    if r.get("masks"):
+        out = []
+        for i, m in enumerate(r["masks"]):
+            adj = {"What": "Correction", "CorrectionAmount": 1, "CorrectionActive": "true", "CorrectionName": m.get("name", f"Mask {i + 1}")}
+            adj |= {LOCAL[k][0]: round(v / LOCAL[k][1], 6) for k, v in m["adjust"].items()}
+            attrs = " ".join(f"crs:{k}={quoteattr(str(v))}" for k, v in adj.items())
+            out.append(f"<rdf:li><rdf:Description {attrs}><crs:CorrectionMasks><rdf:Seq>"
+                       + "".join(shape_xml(sh, aspect) for sh in m["shapes"]) + "</rdf:Seq></crs:CorrectionMasks></rdf:Description></rdf:li>")
+        body.append("<crs:MaskGroupBasedCorrections><rdf:Seq>" + "".join(out) + "</rdf:Seq></crs:MaskGroupBasedCorrections>")
+    attrs = "\n   ".join(f"crs:{k}={quoteattr(str(v))}" for k, v in a.items())
+    return ('<x:xmpmeta xmlns:x="adobe:ns:meta/">\n <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+            '  <rdf:Description rdf:about="" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n   '
+            + attrs + ">\n   " + "\n   ".join(body) + "\n  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n"), uid
+
+
+# ---------- LightCraft ----------
+
+def cli():
+    p = os.environ.get("LIGHTCRAFT_CLI") or shutil.which("lightcraft-cli")
+    if not p or not Path(p).exists():
+        sys.exit("lightcraft-cli not found. Build it (see README) and put it on PATH or set LIGHTCRAFT_CLI.")
+    return p
+
+
+def lc_run(photo, *cmds):
+    """Run LightCraft commands on one freshly imported photo; returns each command's result."""
+    args = [cli(), "run", "--import", str(Path(photo).resolve())]
+    for name, params in cmds:
+        args += [name, json.dumps(params)]
+    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8")
+    rows = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+    bad = [f"{r['command']}: {r.get('error')}" for r in rows if not r.get("ok")]
+    if bad or p.returncode or len(rows) < len(cmds):
+        raise RuntimeError(f"{photo}: " + ("; ".join(bad) or p.stderr.strip()[-800:] or "LightCraft gave no result"))
+    return {r["command"]: r["result"] for r in rows}
+
+
+def render(photo, out, xmp=None, uid=None, auto=False, size=None):
+    """Render through LightCraft. Raises if any part of the preset was not understood."""
+    out = Path(out).resolve()
+    cmds = []
+    if auto:
+        cmds.append(("develop.auto", {}))
+    if xmp:
+        cmds += [("preset.import", {"paths": [str(Path(xmp).resolve())]}), ("preset.apply", {"id": f"user.xmp.{uid.lower()}"})]
+    out.unlink(missing_ok=True)  # an export never overwrites; it would pick another name
+    cmds.append(("app.export", {"path": str(out), "quality": 92} | ({"longEdge": size} if size else {})))
+    res = lc_run(photo, *cmds)
+    if xmp:
+        rep = res["preset.import"]
+        lost = [u for row in rep.get("imported", []) for u in row.get("unmapped", [])]
+        if lost or rep.get("failed"):
+            raise RuntimeError(f"{xmp}: LightCraft did not take {lost or rep['failed']}")
+    if not out.exists():
+        raise RuntimeError(f"{photo}: LightCraft wrote no {out}")
+    return res
+
+
+# ---------- measurements ----------
+
+def oklab(path):
+    import numpy as np
+    from PIL import Image
+    im = Image.open(path).convert("RGB"); im.thumbnail((640, 640))
+    rgb = np.asarray(im, dtype=np.float64) / 255
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    lms = np.cbrt(lin @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]]).T)
+    lab = lms @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]]).T
+    return rgb, lab
+
+
+def measure(path):
+    import numpy as np
+    rgb, lab = oklab(path)
+    L, a, b = lab[..., 0] * 100, lab[..., 1] * 100, lab[..., 2] * 100
+    C = np.hypot(a, b); h = np.degrees(np.arctan2(b, a)) % 360
+    p = {f"p{q}": round(float(np.percentile(L, q)), 1) for q in (1, 10, 50, 90, 99)}
+    near = C < 4  # near-neutral pixels show the cast
+    def zone(m):
+        return [round(float(a[m].mean()), 1), round(float(b[m].mean()), 1)] if m.sum() > 50 else None
+    bands = {}
+    for name, lo, hi in (("red", 5, 35), ("orange", 35, 80), ("yellow", 80, 115), ("green", 115, 165), ("aqua", 165, 230), ("blue", 230, 285), ("purple", 285, 325), ("magenta", 325, 365)):
+        m = (C > 4) & (((h >= lo) & (h < hi)) | ((h + 360 >= lo) & (h + 360 < hi)))
+        if m.mean() > 0.01:
+            bands[name] = {"area%": round(float(m.mean() * 100), 1), "chroma": round(float(C[m].mean()), 1), "L": round(float(L[m].mean()), 1)}
+    return {"L": p, "black_clip%": round(float((rgb.max(-1) <= 1 / 255).mean() * 100), 2),
+            "white_clip%": round(float((rgb.min(-1) >= 254 / 255).mean() * 100), 2),
+            "channel_clip%": round(float((rgb.max(-1) >= 254 / 255).mean() * 100), 2),
+            "chroma_mean": round(float(C.mean()), 1), "chroma_p99": round(float(np.percentile(C, 99)), 1),
+            "neutrals_ab": {"all": zone(near), "shadows": zone(near & (L < 40)), "highlights": zone(near & (L > 75))}, "colors": bands}
+
+
+def warnings(before, after, bw=False):
+    """What usually makes an edit look broken. Prompts to look again, not verdicts."""
+    w, b, a = [], before, after
+    if a["white_clip%"] > b["white_clip%"] + 1: w.append(f"blown whites {b['white_clip%']}% -> {a['white_clip%']}%")
+    if a["channel_clip%"] > b["channel_clip%"] + 3: w.append(f"clipped colour channel {b['channel_clip%']}% -> {a['channel_clip%']}%")
+    if a["black_clip%"] > b["black_clip%"] + 2: w.append(f"crushed blacks {b['black_clip%']}% -> {a['black_clip%']}%")
+    if abs(a["L"]["p50"] - b["L"]["p50"]) > 15: w.append(f"midtones moved {b['L']['p50']} -> {a['L']['p50']}")
+    if a["L"]["p99"] - a["L"]["p1"] < 45: w.append("flat: little range between darkest and lightest")
+    if b["L"]["p99"] > 85 and a["L"]["p99"] < b["L"]["p99"] - 12: w.append(f"whites went grey {b['L']['p99']} -> {a['L']['p99']}")
+    elif a["L"]["p99"] < 75: w.append("dull: no bright highlights")
+    if not bw and a["chroma_p99"] > max(b["chroma_p99"] * 1.35, 22): w.append(f"strong colours pushed {b['chroma_p99']} -> {a['chroma_p99']}")
+    if not bw and a["chroma_mean"] < b["chroma_mean"] * 0.5: w.append("lost over half its colour")
+    return w
+
+
+def sheet(rows, labels, out):
+    from PIL import Image, ImageDraw, ImageFont
+    n = len(labels); cell = max(360, min(760, 2300 // n)); font = ImageFont.load_default(20); pad, head = 8, 32
+    ims = []
+    for row in rows:
+        r = [Image.open(p).convert("RGB") for p in row]
+        for im in r: im.thumbnail((cell, cell), Image.LANCZOS)
+        ims.append(r)
+    W = n * (cell + pad) + pad; H = head + sum(max(i.height for i in r) + pad for r in ims) + pad
+    S = Image.new("RGB", (W, H), (119, 119, 119)); d = ImageDraw.Draw(S)  # mid grey, so it doesn't bias the eye
+    for i, l in enumerate(labels): d.text((pad + i * (cell + pad), 5), l, fill="white", font=font)
+    y = head
+    for r in ims:
+        for i, im in enumerate(r): S.paste(im, (pad + i * (cell + pad) + (cell - im.width) // 2, y))
+        y += max(i.height for i in r) + pad
+    S.save(out, quality=93)
+
+
+# ---------- commands ----------
+
+def slug(s):
+    return re.sub(r"[^\w-]+", "-", s.lower()).strip("-") or "preset"
+
+
+def aspect_of(img):
+    from PIL import Image
+    with Image.open(img) as im: return im.width / im.height
+
+
+def write_xmp(r, folder, aspect=1.5):
+    xmp, uid = to_xmp(r, aspect)
+    p = Path(folder) / f"{slug(r['name'])}.xmp"
+    p.write_text(xmp, encoding="utf-8")
+    return p, uid
+
+
+def baseline(photo, folder, size=1400):
+    folder = Path(folder); folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{slug(Path(photo).name)}--original.jpg"
+    render(photo, out, size=size)
+    return out
+
+
+def cmd_doctor(_):
+    p = cli(); print(p); print(subprocess.run([p, "--version"], capture_output=True, text=True).stdout.strip())
+    import numpy, PIL; print(f"Pillow {PIL.__version__}, numpy {numpy.__version__}")
+
+
+def cmd_analyze(a):
+    for ph in a.photos:
+        out = baseline(ph, a.out)
+        info = {"photo": ph, "raw": Path(ph).suffix.lower() in RAW_EXT, "render": str(out), "aspect": round(aspect_of(out), 3)}
+        if info["raw"]:
+            info["as_shot_wb"] = lc_run(ph, ("develop.wb", {"mode": "asShot"}))["develop.wb"]
+        info["lightcraft_auto"] = lc_run(ph, ("develop.auto", {}))["develop.auto"]
+        print(json.dumps(info | measure(out), indent=1))
+
+
+def cmd_build(a):
+    aspect = 1.5
+    if a.photo:
+        with tempfile.TemporaryDirectory() as t: aspect = aspect_of(baseline(a.photo, t, 400))
+    Path(a.out).mkdir(parents=True, exist_ok=True)
+    for f in a.recipes:
+        r = load_recipe(f)
+        if not a.photo and any(sh.get("type") == "radial" for m in r.get("masks", []) for sh in m["shapes"]):
+            raise RecipeError(f"{f}: has a radial mask, so pass --photo (its position depends on the photo's shape)")
+        print(write_xmp(r, a.out, aspect)[0])
+
+
+def cmd_try(a):
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    recipes = [load_recipe(f) for f in a.recipes]
+    names = [slug(r["name"]) for r in recipes]
+    if len(set(names)) < len(names): raise RecipeError("two recipes share a name")
+    with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        bases = list(ex.map(lambda p: baseline(p, out, a.size), a.photos))
+        def one(job):
+            ph, base, r = job
+            stem = slug(Path(ph).name); d = out / stem; d.mkdir(exist_ok=True)
+            img = out / f"{stem}--{slug(r['name']) if r else 'auto'}.jpg"
+            if r is None: render(ph, img, auto=True, size=a.size)
+            else:
+                xmp, uid = write_xmp(r, d, aspect_of(base))
+                render(ph, img, xmp, uid, auto=a.auto, size=a.size)
+            return img
+        cols = ([None] if a.auto else []) + recipes
+        imgs = list(ex.map(one, [(p, b, r) for p, b in zip(a.photos, bases) for r in cols]))
+    rows = [[b] + imgs[i * len(cols):(i + 1) * len(cols)] for i, b in enumerate(bases)]
+    sh = out / "sheet.jpg"
+    sheet(rows, ["original"] + ["auto" if r is None else ("auto + " if a.auto else "") + r["name"] for r in cols], sh)
+    print(f"sheet: {sh}")
+    for ph, row in zip(a.photos, rows):
+        ref = measure(row[1] if a.auto else row[0]); print(f"\n{Path(ph).name}")
+        for r, img in zip([{"name": "original"}] + [r or {"name": "auto"} for r in cols], row):
+            m = measure(img); w = warnings(ref, m, r.get("bw")) if "kind" in r else []
+            print(f"  {r['name']:<22} L p1/50/99 {m['L']['p1']:>5}/{m['L']['p50']:>5}/{m['L']['p99']:>5}  chroma {m['chroma_mean']:>5}  {'; '.join(w) or 'ok' if 'kind' in r else ''}")
+
+
+def cmd_final(a):
+    r = load_recipe(a.recipe); out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as t: aspect = aspect_of(baseline(a.photo, t, 400))
+    xmp, uid = write_xmp(r, out, aspect); img = out / f"{slug(Path(a.photo).stem)}--{slug(r['name'])}.jpg"
+    render(a.photo, img, xmp, uid, auto=a.auto)
+    print(xmp); print(img)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(required=True)
+    p = sub.add_parser("doctor"); p.set_defaults(f=cmd_doctor)
+    p = sub.add_parser("analyze"); p.add_argument("photos", nargs="+"); p.add_argument("-o", "--out", default="work"); p.set_defaults(f=cmd_analyze)
+    p = sub.add_parser("build"); p.add_argument("recipes", nargs="+"); p.add_argument("-o", "--out", default="presets"); p.add_argument("--photo"); p.set_defaults(f=cmd_build)
+    p = sub.add_parser("try"); p.add_argument("-p", "--photos", nargs="+", required=True); p.add_argument("-r", "--recipes", nargs="+", required=True)
+    p.add_argument("-o", "--out", default="work"); p.add_argument("--auto", action="store_true"); p.add_argument("--size", type=int, default=1400)
+    p.add_argument("--jobs", type=int, default=3); p.set_defaults(f=cmd_try)
+    p = sub.add_parser("final"); p.add_argument("photo"); p.add_argument("recipe"); p.add_argument("-o", "--out", default="out"); p.add_argument("--auto", action="store_true"); p.set_defaults(f=cmd_final)
+    a = ap.parse_args()
+    try: a.f(a)
+    except (RecipeError, RuntimeError, OSError, json.JSONDecodeError) as e: sys.exit(f"error: {e}")
+
+
+if __name__ == "__main__":
+    main()
