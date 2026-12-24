@@ -49,6 +49,22 @@ class Recipes(unittest.TestCase):
             r = w.load_recipe(Path(t) / "p.json")
         self.assertEqual((r["name"], r["bw"], r["settings"]), ("P", True, {"grain.amount": 10, "effects.clarity": 0, "light.exposure": 1}))
 
+    def test_fit_converges_and_backs_off(self):
+        base = {"L": {"p99": 80}, "channel_clip%": 0, "white_clip%": 0}
+        def camera(clip_at):
+            def shoot(s):
+                lit = 30 + 11 * s.get("light.exposure", 0)
+                return {"lit": lit, "L": {"p99": 80}, "white_clip%": 0, "channel_clip%": 9 if lit > clip_at else 0}
+            return shoot
+        s, m = w.fit(camera(99), base, {}, 42)
+        self.assertLess(abs(m["lit"] - 42), 1.5)
+        s, m = w.fit(camera(38), base, {}, 42)  # can't reach 42 without clipping: settle below
+        self.assertEqual(m["channel_clip%"], 0)
+
+    def test_dark_scenes_stay_dark(self):
+        self.assertLess(w.target_lit({"lit": 30, "dark%": 60, "L": {"p90": 70}}), w.target_lit({"lit": 30, "dark%": 5, "L": {"p90": 70}}))
+        self.assertEqual(w.target_lit({"lit": 60, "dark%": 0, "L": {"p90": 80}}), 60)
+
     def test_names_are_escaped_and_uuid_follows_content(self):
         a, ua = w.to_xmp(photo(name='A & "B" <c>', settings={"light.exposure": 0.5}))
         self.assertEqual(desc(a).find(f"{CRS}Name/{RDF}Alt/{RDF}li").text, 'A & "B" <c>')

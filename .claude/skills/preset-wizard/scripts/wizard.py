@@ -6,6 +6,7 @@
   wizard.py build RECIPE... [-o DIR] [--photo P]     recipe JSON -> .xmp preset
   wizard.py try -p PHOTO... -r RECIPE... -o DIR      render every recipe on every photo,
         [--auto] [--size N]                          contact sheet + measurements + warnings
+  wizard.py auto PHOTO|FOLDER... -o DIR              no hands: corrected, checked presets for every photo
   wizard.py final PHOTO RECIPE -o DIR [--auto]       .xmp preset + full-size JPEG
 
 --auto runs LightCraft's Auto before the preset, as pressing Shift+A in the app would.
@@ -267,7 +268,14 @@ def oklab(path):
     return rgb, lab
 
 
-def measure(path):
+def lit_pixels(path):
+    """The subject side of a photo: everything but the near-black around it."""
+    L = oklab(path)[1][..., 0] * 100
+    return L > 15 if (L > 15).mean() > 0.03 else L > -1
+
+
+def measure(path, lit=None):
+    """`lit`: the original's lit_pixels, so a look that lifts the blacks isn't mistaken for a brighter subject."""
     import numpy as np
     rgb, lab = oklab(path)
     L, a, b = lab[..., 0] * 100, lab[..., 1] * 100, lab[..., 2] * 100
@@ -281,7 +289,9 @@ def measure(path):
         m = (C > 4) & (((h >= lo) & (h < hi)) | ((h + 360 >= lo) & (h + 360 < hi)))
         if m.mean() > 0.01:
             bands[name] = {"area%": round(float(m.mean() * 100), 1), "chroma": round(float(C[m].mean()), 1), "L": round(float(L[m].mean()), 1)}
-    return {"L": p, "black_clip%": round(float((rgb.max(-1) <= 1 / 255).mean() * 100), 2),
+    if lit is None or lit.shape != L.shape: lit = lit_pixels(path)
+    return {"L": p, "lit": round(float(np.median(L[lit])), 1), "dark%": round(float((~lit).mean() * 100), 1),
+            "warmth": round(float(b.mean()), 1), "black_clip%": round(float((rgb.max(-1) <= 1 / 255).mean() * 100), 2),
             "white_clip%": round(float((rgb.min(-1) >= 254 / 255).mean() * 100), 2),
             "channel_clip%": round(float((rgb.max(-1) >= 254 / 255).mean() * 100), 2),
             "chroma_mean": round(float(C.mean()), 1), "chroma_p99": round(float(np.percentile(C, 99)), 1),
@@ -303,7 +313,7 @@ def warnings(before, after, bw=False):
     return w
 
 
-def sheet(rows, labels, out):
+def sheet(rows, labels, out, captions=None):
     from PIL import Image, ImageDraw, ImageFont
     n = len(labels); cell = max(360, min(760, 2300 // n)); font = ImageFont.load_default(20); pad, head = 8, 32
     ims = []
@@ -315,10 +325,124 @@ def sheet(rows, labels, out):
     S = Image.new("RGB", (W, H), (119, 119, 119)); d = ImageDraw.Draw(S)  # mid grey, so it doesn't bias the eye
     for i, l in enumerate(labels): d.text((pad + i * (cell + pad), 5), l, fill="white", font=font)
     y = head
-    for r in ims:
-        for i, im in enumerate(r): S.paste(im, (pad + i * (cell + pad) + (cell - im.width) // 2, y))
+    for n_row, r in enumerate(ims):
+        for i, im in enumerate(r):
+            x = pad + i * (cell + pad) + (cell - im.width) // 2
+            S.paste(im, (x, y))
+            if captions and captions[n_row][i]:
+                d.text((x + 6, y + 4), captions[n_row][i], fill="white", font=font, stroke_width=2, stroke_fill="black")
         y += max(i.height for i in r) + pad
     S.save(out, quality=93)
+
+
+# ---------- automatic presets ----------
+
+LOOKS = [Path(__file__).resolve().parents[4] / "looks", Path(__file__).resolve().parent / "looks"]  # in the repo, or next to a lone copy
+
+
+def pick_looks(m, count):
+    """Shipped looks that suit this light, best first."""
+    if m["dark%"] > 35 or m["lit"] < 36: order = ["night-cinema", "soft-film", "silver-print", "clean-depth", "last-light", "northern-quiet"]
+    elif m["warmth"] > 3: order = ["clean-depth", "last-light", "soft-film", "silver-print", "night-cinema", "northern-quiet"]
+    else: order = ["clean-depth", "northern-quiet", "soft-film", "silver-print", "last-light", "night-cinema"]
+    return order[:count]
+
+
+def target_lit(m):
+    """How bright the lit part should be. Dark scenes stay dark: only part of the way to normal."""
+    lit = m["lit"]
+    if lit < 48: return lit + (48 - lit) * (0.35 if m["dark%"] > 35 or m["L"]["p90"] < 55 else 0.6)
+    if lit > 74: return 74 + (lit - 74) * 0.5
+    return lit
+
+
+def fit(shoot, before, start, target, rounds=4):
+    """Adjust exposure, then highlights and shadows, until the render hits its target without breaking. shoot(settings) -> measurements."""
+    s, best = dict(start), None
+    for _ in range(rounds):
+        m = shoot(s)
+        miss = target - m["lit"]
+        blown = m["channel_clip%"] > before["channel_clip%"] + 2 or m["white_clip%"] > before["white_clip%"] + 0.5
+        grey = before["L"]["p99"] > 85 and m["L"]["p99"] < before["L"]["p99"] - 8
+        score = abs(miss) + (15 if blown else 0) + (15 if grey else 0)
+        if best is None or score < best[0]: best = (score, dict(s), m)
+        if abs(miss) < 1.5 and not blown and not grey: break
+        ev, hl = s.get("light.exposure", 0), s.get("light.highlights", 0)
+        if grey: hl = min(0, hl + 10)
+        elif blown: hl = max(-40, hl - 12)
+        if not (blown and miss > 0 and hl <= -40):
+            ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
+        else: ev -= 0.2
+        s |= {"light.exposure": round(max(-1.5, min(2.0, ev)), 2), "light.highlights": round(hl)}
+    return best[1], best[2]
+
+
+def auto_photo(photo, out, count, size, looks_dir):
+    stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
+    base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
+
+    def shooter(recipe, img):
+        def shoot(s):
+            r = recipe | {"settings": recipe["settings"] | {k: v for k, v in s.items() if v}}
+            check_recipe(r, r["name"])
+            shoot.recipe = r
+            xmp, uid = write_xmp(r, work, aspect) if r["settings"] else (None, None)  # LightCraft refuses an empty preset
+            render(photo, img, xmp, uid, size=size)
+            return measure(img, lit)
+        return shoot
+
+    target = target_lit(before)
+    start = {"light.shadows": 12 if before["L"]["p10"] < 15 else 0}
+    corr, _ = fit(shooter({"name": f"{stem} Correction", "kind": "photo", "settings": {}}, work / "correction.jpg"), before, start, target)
+    done = []
+    for look_id in pick_looks(before, 6):
+        if len(done) == count: break
+        look = load_recipe(looks_dir / f"{look_id}.json"); img = work / f"{look_id}.jpg"
+        rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": look["settings"]}
+        if look.get("bw"): rec["bw"] = True
+        shoot = shooter(rec, img)
+        s, _ = fit(shoot, before, corr, target, rounds=3)
+        m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
+        if w and len(done) + 6 - pick_looks(before, 6).index(look_id) > count:  # others left to take its place
+            print(f"  {stem}: skipped {look['name']} ({'; '.join(w)})"); continue
+        xmp, _ = write_xmp(shoot.recipe, out / "presets", aspect)
+        (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(shoot.recipe, indent=1), encoding="utf-8")
+        done.append({"look": look["name"], "preset": str(xmp), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w})
+    return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "variants": done}
+
+
+def find_photos(paths):
+    found = []
+    for p in map(Path, paths):
+        if p.is_dir(): found += sorted(f for f in p.iterdir() if f.suffix.lower() in RAW_EXT | {".jpg", ".jpeg", ".tif", ".tiff", ".heic"})
+        else: found.append(p)
+    raws = {(f.parent, f.stem.lower()) for f in found if f.suffix.lower() in RAW_EXT}  # raw + JPEG pairs: the raw
+    return [f for f in found if f.suffix.lower() in RAW_EXT or (f.parent, f.stem.lower()) not in raws]
+
+
+def cmd_auto(a):
+    looks_dir = next((d for d in LOOKS if d.is_dir()), None)
+    if not looks_dir: raise RecipeError("looks folder not found next to wizard.py")
+    photos = find_photos(a.photos)
+    if not photos: raise RecipeError("no photos found")
+    out = Path(a.out); [(out / d).mkdir(parents=True, exist_ok=True) for d in ("presets", "recipes")]
+    results, failed = [], []
+    with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+        jobs = {ex.submit(auto_photo, p, out, a.variants, a.size, looks_dir): p for p in photos}
+        for j in cf.as_completed(jobs):
+            try: results.append(j.result()); print(f"done {jobs[j].name}", flush=True)
+            except (RecipeError, RuntimeError, OSError) as e: failed.append({"photo": str(jobs[j]), "error": str(e)[:400]}); print(f"FAILED {jobs[j].name}: {str(e)[:200]}")
+    results.sort(key=lambda r: r["photo"])
+    (out / "report.json").write_text(json.dumps({"results": results, "failed": failed}, indent=1), encoding="utf-8")
+    for i in range(0, len(results), 12):
+        rows = results[i:i + 12]; n = max(len(r["variants"]) for r in rows)
+        sheet([[r["original"]] + [v["render"] for v in r["variants"]] for r in rows], ["original"] + [f"variant {k + 1}" for k in range(n)], out / f"sheet-{i // 12 + 1}.jpg",
+              [["" ] + [v["look"] for v in r["variants"]] for r in rows])
+    for r in results:
+        print(f"{Path(r['photo']).name}: lit {r['lit_before']} -> target {r['target']}")
+        for v in r["variants"]: print(f"  {v['look']:<15} exposure {v['exposure']:+.2f}  lit {v['lit']}  {'; '.join(v['warnings']) or 'ok'}")
+    print(f"{sum(len(r['variants']) for r in results)} presets in {out / 'presets'}, sheets in {out}")
+    if failed: sys.exit(f"{len(failed)} photo(s) failed, see report.json")
 
 
 # ---------- commands ----------
@@ -419,6 +543,8 @@ def main():
     p = sub.add_parser("try"); p.add_argument("-p", "--photos", nargs="+", required=True); p.add_argument("-r", "--recipes", nargs="+", required=True)
     p.add_argument("-o", "--out", default="work"); p.add_argument("--auto", action="store_true"); p.add_argument("--size", type=int, default=1400)
     p.add_argument("--jobs", type=int, default=3); p.set_defaults(f=cmd_try)
+    p = sub.add_parser("auto"); p.add_argument("photos", nargs="+"); p.add_argument("-o", "--out", default="auto"); p.add_argument("--variants", type=int, default=4, choices=range(1, 7))
+    p.add_argument("--size", type=int, default=1000); p.add_argument("--jobs", type=int, default=3); p.set_defaults(f=cmd_auto)
     p = sub.add_parser("final"); p.add_argument("photo"); p.add_argument("recipe"); p.add_argument("-o", "--out", default="out"); p.add_argument("--auto", action="store_true"); p.set_defaults(f=cmd_final)
     a = ap.parse_args()
     try: a.f(a)

@@ -13,6 +13,14 @@ Read first:
 - [references/grading.md](references/grading.md): how to judge and build an edit
 - [references/recipe.md](references/recipe.md): recipe format, controls, and what LightCraft ignores
 
+## Default: automatic
+
+When the user wants presets for photos or folders without steering each one, run:
+
+`W auto PHOTO_OR_FOLDER... -o auto/NAME [--variants 4]`
+
+It corrects each photo by rendering and measuring, puts suitable looks on top, checks for clipping, and writes `presets/`, `recipes/`, contact sheets and `report.json`. Open the sheets once at the end and report photos that need more. It measures light, not content: it doesn't know what the subject is, and it keeps the camera's white balance. Use the jobs below only for photos it handles badly, for a hand-made edit, or for a new look.
+
 ## Which job is it?
 
 | The user wants | Kind | Rule |
