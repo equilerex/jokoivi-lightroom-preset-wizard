@@ -112,12 +112,12 @@ def average(members):
     return out
 
 
-def groups(prints, bws, limit=6):
+def groups(prints, bws, limit=8):
     """Indexes of presets that look alike, biggest group first. Average linkage; colour and black and white never mix."""
     import numpy as np
     n = len(prints); d = np.array([[distance(a, b) if x == y else 1e9 for b, y in zip(prints, bws)] for a, x in zip(prints, bws)])
     g = [[i] for i in range(n)]
-    for cut in (2.5, 3.5, 4.5):  # about the smallest differences that read as another style
+    for cut in (1.4, 2.0):  # small variations of one style measure 0.6 to 1.8 apart, the shipped looks 1.5 to 8
         while len(g) > 1:
             best = min(((d[np.ix_(a, b)].mean(), i, j) for i, a in enumerate(g) for j, b in enumerate(g) if i < j))
             if best[0] > cut: break

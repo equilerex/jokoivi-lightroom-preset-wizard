@@ -20,7 +20,7 @@ Under **Style**, choose what the set should follow:
 
 - **Match the photo I edited:** edit one photo in LightCraft, select the set and leave that photo active. The others get the same edit.
 - **Use a preset file:** any `.xmp`, `.lrtemplate` or `.lcpreset`.
-- **Your own styles:** click **Learn my style from my presets** and choose the folder. Presets that look alike become one style, up to six. This runs on your computer.
+- **Your own styles:** click **Learn my style from my presets** and choose the folder. Presets that look alike become one style, up to eight. This runs on your computer.
 
 Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. Masks aren't copied, and white balance is copied only from a photo you edited.
 

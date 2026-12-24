@@ -46,6 +46,10 @@ class WithLightCraft(unittest.TestCase):
         self.assertEqual(sorted(sorted({f[:-2] for f in x["from"]}) for x in got["styles"]), [["silver-print"], ["soft-film"]])
         for x in got["styles"]: self.assertNotIn("light.exposure", x["settings"]); self.assertEqual(x["settings"]["light.contrast"], 9)
 
+    def test_different_looks_stay_apart(self):
+        got = s.learn([ROOT / "presets"])
+        self.assertEqual([len(x["from"]) for x in got["styles"]], [1] * 6)
+
     def test_a_set_follows_the_edited_photo(self):
         from PIL import Image
         im = Image.open(ROOT / "docs/looks.jpg").convert("RGB").crop((0, 0, 600, 400)); out = {}
