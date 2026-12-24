@@ -214,8 +214,17 @@ def to_xmp(r, aspect=1.5):
 
 # ---------- LightCraft ----------
 
+def installed(exe):
+    """A program of the LightCraft Windows install, wherever its installer puts it."""
+    for root in ("ProgramFiles", "LOCALAPPDATA", "ProgramFiles(x86)"):
+        base = os.environ.get(root)
+        if base:
+            p = Path(base) / ("Programs" if root == "LOCALAPPDATA" else "") / "ArtCraft/LightCraft" / exe
+            if p.exists(): return str(p)
+
+
 def cli():
-    p = os.environ.get("LIGHTCRAFT_CLI") or shutil.which("lightcraft-cli")
+    p = os.environ.get("LIGHTCRAFT_CLI") or shutil.which("lightcraft-cli") or installed("lightcraft-cli.exe")
     if not p or not Path(p).exists():
         sys.exit("lightcraft-cli not found. Build it (see README) and put it on PATH or set LIGHTCRAFT_CLI.")
     return p
@@ -226,7 +235,7 @@ def lc_run(photo, *cmds):
     args = [cli(), "run", "--import", str(Path(photo).resolve())]
     for name, params in cmds:
         args += [name, json.dumps(params)]
-    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8")
+    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     rows = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
     bad = [f"{r['command']}: {r.get('error')}" for r in rows if not r.get("ok")]
     if bad or p.returncode or len(rows) < len(cmds):

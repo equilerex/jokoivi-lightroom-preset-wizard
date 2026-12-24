@@ -6,7 +6,22 @@ Claude looks at your photo, writes an edit, **renders it with LightCraft's own e
 
 ![Six looks on four photos](docs/looks.jpg)
 
-## Automatic presets
+## The window
+
+```sh
+python .claude/skills/preset-wizard/scripts/app.py
+```
+
+Choose photos, get four finished edits of each, tick the ones you like. Save them as JPEGs or presets, or add them straight to LightCraft as virtual copies. Originals stay as they are.
+
+On Windows, **Put shortcuts on my desktop** makes two icons, so you need the command only once:
+
+- **Preset Wizard** opens the window.
+- **LightCraft with Preset Wizard** starts LightCraft with its control port open (`--control 7980`). The wizard then uses the photos you select there and adds edits to your library. That port has no password: while LightCraft runs this way, any program on your computer can control it. It isn't reachable from the network.
+
+To start it from LightCraft's right-click menu, set **Settings > External Editing > Other editor** to the `Preset Wizard.exe` next to `app.py`. Then use **Edit In > Open Original in Other Editor**.
+
+## Automatic presets from the command line
 
 ```sh
 python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
@@ -63,6 +78,7 @@ python .claude/skills/preset-wizard/scripts/wizard.py doctor
 | `.claude/skills/preset-wizard/SKILL.md` | The workflow Claude follows |
 | `.claude/skills/preset-wizard/references/` | Grading guidance and the recipe format |
 | `.claude/skills/preset-wizard/scripts/wizard.py` | Recipe to `.xmp`, renders, contact sheets, measurements |
+| `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
 | `looks/` | Source recipes of the shipped looks |
 | `presets/` | Built `.xmp` files. Rebuild with `wizard.py build looks/*.json` |
 
