@@ -6,7 +6,7 @@ same thing to the chart are one style. A style keeps the usual contrast, shadows
 A set gets one style, then small per-photo changes to exposure, highlights, shadows, whites, blacks and vibrance, so the
 photos match a reference: the photo already edited by hand, or else the most typical photo of the set.
 """
-import concurrent.futures as cf, json, os, tempfile
+import concurrent.futures as cf, json, os, re, tempfile
 from pathlib import Path
 
 import wizard as w
@@ -145,6 +145,43 @@ def describe(p, plain, bw):
     return ", ".join(words) or "clean, close to natural"
 
 
+def own_name(names):
+    """The person's own name for a group: the preset's name, or what the names have in common. None when they share nothing useful."""
+    if len(names) == 1: return names[0].strip() or None
+    words = [n.split() for n in names]; same = []
+    for ws in zip(*words):
+        if len({x.lower() for x in ws}) > 1: break
+        same.append(ws[0])
+    text = " ".join(same).strip(" -_.,")
+    return text if len(re.sub(r"[^a-z]", "", text.lower())) >= 4 else None
+
+
+def check(styles):
+    """Styles from a file someone saved: every value is one the wizard could have written itself."""
+    if not isinstance(styles, list): raise w.RecipeError("not a styles file")
+    out = []
+    for x in styles:
+        try: s = {k: x[k] for k in ("name", "text", "bw", "settings", "from", "swatches")}
+        except (TypeError, KeyError): raise w.RecipeError("not a styles file") from None
+        w.check_recipe({"name": s["name"], "kind": "photo", "settings": s["settings"]}, "style")
+        if not all(isinstance(n, str) for n in s["from"] + [s["text"]]) or not all(isinstance(c, str) and re.fullmatch("#[0-9a-f]{6}", c) for c in s["swatches"]): raise w.RecipeError("not a styles file")
+        out.append(s | {"bw": bool(s["bw"])})
+    return out
+
+
+def merge(old, new):
+    """Add new styles to the ones there. Learned again from the same presets: new settings, but the name the person gave it stays."""
+    out = [dict(s) for s in old]
+    for s in new:
+        i = next((i for i, o in enumerate(out) if sorted(o["from"]) == sorted(s["from"])), None)
+        if i is None:
+            names, base, n = {o["name"] for o in out}, s["name"], 2
+            while s["name"] in names: s = s | {"name": f"{base} {n}"}; n += 1
+            out.append(s)
+        else: out[i] = s | {"name": out[i]["name"]}
+    return out
+
+
 def swatches(img):
     from PIL import Image
     im = Image.open(img).convert("RGB")
@@ -172,12 +209,8 @@ def learn(paths, progress=lambda done, total: None):
                 avg = average([{k: v for k, v in x["settings"].items() if k != "light.exposure"} for x in m]); q2, sw2 = shoot(f"avg{gi}", avg, bw)
                 if off(q2) <= off(q): s, q, sw = avg, q2, sw2
             text = describe(q, plain, bw)
-            styles.append({"name": text[0].upper() + text[1:], "text": text, "bw": bw, "settings": s, "from": [x["name"] for x in m], "swatches": sw})
-        seen = {}
-        for st in styles:
-            seen[st["name"]] = n = seen.get(st["name"], 0) + 1
-            if n > 1: st["name"] += f" {n}"
-        return {"styles": styles, "presets": len(ps), "plain": len(ps) - len(used), "other": other,
+            styles.append({"name": own_name([x["name"] for x in m]) or text[0].upper() + text[1:], "text": text, "bw": bw, "settings": s, "from": [x["name"] for x in m], "swatches": sw})
+        return {"styles": merge([], styles), "presets": len(ps), "plain": len(ps) - len(used), "other": other,
                 "lost": {k: sum(k in p["lost"] for p in ps) for k in ("masks", "profile")}}
 
 

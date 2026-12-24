@@ -18,7 +18,8 @@
   .style:has(input:disabled) strong { color: var(--soft) }
   .style input { width: 18px; height: 18px; margin: 3px 0 0; accent-color: var(--pick) }
   .style small { grid-column: 2; color: var(--soft); font-size: 13px }
-  .style button.plain { grid-column: 2; justify-self: start; padding: 0; border: 0; font-size: 13px }
+  .own { grid-column: 2; display: flex; gap: 14px }
+  .style button.plain { padding: 0; border: 0; font-size: 13px }
   .sw { grid-column: 2; display: flex; height: 16px; margin: 6px 0 4px; border-radius: 3px; overflow: hidden }
   .sw i { flex: 1 }
   #results.set { display: grid; grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); gap: 0 28px }
@@ -79,7 +80,9 @@
       <legend>1. Style</legend>
       <div class="styles" id="styles"></div>
       <div class="row" style="margin-top:12px">
-        <button data-do="learn" id="learn">Learn my style from my presets</button>
+        <button data-do="learn" id="learn">Learn from a folder of presets</button>
+        <button id="some">Pick presets</button>
+        <button class="plain" data-do="keep" id="keep" hidden>Save my styles to a file</button>
         <button class="plain" data-do="claude" id="claude" hidden>Copy a request for Claude to refine my styles</button>
       </div>
     </fieldset>
@@ -186,14 +189,16 @@ function drawStyles() {
       const box = el('label', { className: 'style', title: s.title || '' }, r, el('strong', { textContent: s.name }))
       if (s.swatches) box.append(el('span', { className: 'sw' }, ...s.swatches.map(c => { const i = el('i'); i.style.background = c; return i })))
       box.append(el('small', { textContent: s.text }))
-      if (s.mine) { const b = el('button', { type: 'button', className: 'plain', textContent: 'Rename', onclick: e => { e.preventDefault(); const n = prompt('New name for this style', s.name); if (n) act('rename', { style: s.id, name: n }) } }); b.setAttribute('aria-label', `Rename ${s.name}`); box.append(b) }
+      if (s.mine) { const b = el('button', { type: 'button', className: 'plain', textContent: 'Rename', onclick: e => { e.preventDefault(); const n = prompt('New name for this style', s.name); if (n) act('rename', { style: s.id, name: n }) } }); b.setAttribute('aria-label', `Rename ${s.name}`)
+        const x = el('button', { type: 'button', className: 'plain', textContent: 'Remove', onclick: e => { e.preventDefault(); if (confirm(`Remove the style "${s.name}"? Your presets stay.`)) act('forget', { style: s.id }) } }); x.setAttribute('aria-label', `Remove ${s.name}`)
+        box.append(el('span', { className: 'own' }, b, x)) }
       return box
     }))
     if (focus) document.querySelector('[name=style]:checked')?.focus()
   }
   const t = state.learning
-  $('learn').textContent = t ? (t.total ? `Reading presets, ${t.done} of ${t.total}…` : 'Reading presets…') : state.styles?.length ? 'Learn again from another folder' : 'Learn my style from my presets'
-  $('claude').hidden = !state.styles?.length
+  $('learn').textContent = t ? (t.total ? `Reading presets, ${t.done} of ${t.total}…` : 'Reading presets…') : 'Learn from a folder of presets'
+  $('claude').hidden = $('keep').hidden = !state.styles?.length; $('some').disabled = sending
   $('what').textContent = (chosen === 'looks' ? 'Any photos. ' : 'Photos from one set, in similar light. Each gets the same style, with exposure, highlights, shadows, whites, blacks and vibrance adjusted so they match. ') + "Your originals aren't changed."
 }
 function draw() {
@@ -240,6 +245,7 @@ $('hold').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.prevent
 for (const b of document.querySelectorAll('[data-start]')) b.onclick = () => { $('say').replaceChildren(); act('start', { source: b.dataset.start, style: chosen }) }
 for (const b of document.querySelectorAll('[data-do]')) b.onclick = () => act(b.dataset.do)
 for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => act(b.dataset.act, { keys: [...picked].map(k => k.split(':')) })
+$('some').onclick = () => act('learn', { files: true })
 $('again').onclick = () => { leftJob = jobId; draw() }
 $('all').onclick = () => document.querySelectorAll('[data-key]:not(:checked)').forEach(b => b.click())
 $('clear').onclick = () => { picked.clear(); document.querySelectorAll('[data-key]').forEach(b => b.checked = false); draw() }

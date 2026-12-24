@@ -3,6 +3,7 @@
 
   app.py [PHOTO|FOLDER...]      photos handed over, e.g. by LightCraft's Photo > Edit In > Open Original in Other Editor
   app.py --make-exe             Windows: write "Preset Wizard.exe" next to this file
+  app.py --shortcuts            Windows: the same, and put both icons on the desktop
   app.py --no-window [--port N] serve only, print the address
 
 A local page on 127.0.0.1, usable only with the token in its address. With LightCraft started as
@@ -220,15 +221,19 @@ class App:
 
     def do_learn(self, a):
         if self.learning: raise Sorry("It's still reading your presets.")
-        paths = ask("presets")
+        paths = ask("some" if a.get("files") else "presets")
         if not paths: return
+        if paths[0].lower().endswith(".json"):
+            try: new = st.check(json.loads(Path(paths[0]).read_text(encoding="utf-8")))
+            except (OSError, ValueError, w.RecipeError): raise Sorry("That isn't a styles file saved by Preset Wizard.") from None
+            self.styles = st.merge(self.styles, new); self.save_styles(); return f"Loaded {count(len(new), 'style', 'styles')}."
         self.learning = {"done": 0, "total": 0}
         try:
             r = st.learn(paths, lambda done, total: setattr(self, "learning", {"done": done, "total": total}))
         except w.RecipeError as e: raise Sorry(str(e)) from None
         finally: self.learning = None
-        if not r["styles"]: raise Sorry("I found no presets with a style in that folder. Choose the folder that holds your .xmp or .lrtemplate files.")
-        self.styles = r["styles"]; self.save_styles(); used = sum(len(s["from"]) for s in r["styles"])
+        if not r["styles"]: raise Sorry("I found no presets with a style there. They end in .xmp, .lrtemplate or .lcpreset.")
+        self.styles = st.merge(self.styles, r["styles"]); self.save_styles(); used = sum(len(s["from"]) for s in r["styles"])
         return (f"Read {count(r['presets'], 'preset', 'presets')} and found {count(len(r['styles']), 'style', 'styles')}, from {used} of them."
                 + (f" Masks in {r['lost']['masks']} were left out." if r["lost"]["masks"] else "")
                 + (f" {r['lost']['profile']} use an Adobe or camera profile that may look different in LightCraft." if r["lost"]["profile"] else ""))
@@ -240,6 +245,16 @@ class App:
     def do_rename(self, a):
         name = str(a.get("name", "")).strip()[:40]
         if name and 0 <= int(a["style"]) < len(self.styles): self.styles[int(a["style"])]["name"] = name; self.save_styles()
+
+    def do_forget(self, a):
+        if 0 <= int(a["style"]) < len(self.styles): self.styles.pop(int(a["style"])); self.save_styles()
+
+    def do_keep(self, a):
+        """The styles as one file, for another computer or a backup."""
+        if not self.styles: raise Sorry("There are no styles to save yet.")
+        SAVE_DIR.mkdir(parents=True, exist_ok=True); p = free(SAVE_DIR / "My styles.json")
+        p.write_text(json.dumps(self.styles, indent=1, ensure_ascii=False), encoding="utf-8")
+        return f"Saved your styles as {p}. On another computer, open that file with Pick presets."
 
     def do_claude(self, a):
         """A request to paste into Claude. Nothing is sent from here."""
@@ -327,6 +342,7 @@ def ask(kind):
             + {"folder": "p = f.askdirectory(title='Choose a folder of photos'); print(json.dumps([p] if p else []))",
                "files": "print(json.dumps(list(f.askopenfilenames(title='Choose photos'))))",
                "presets": f"p = f.askdirectory(title='Choose the folder with your presets', initialdir={preset_folder()!r}); print(json.dumps([p] if p else []))",
+               "some": f"print(json.dumps(list(f.askopenfilenames(title='Pick your presets, or a saved styles file', initialdir={preset_folder()!r}, filetypes=[('Presets and saved styles', '*.xmp *.lrtemplate *.lcpreset *.json')]))))",
                "preset": f"p = f.askopenfilename(title='Choose a preset', initialdir={preset_folder()!r}, filetypes=[('Presets', '*.xmp *.lrtemplate *.lcpreset')]); print(json.dumps([p] if p else []))"}[kind])
     exe = Path(sys.executable); con = exe.with_name("python.exe")  # pythonw has no output to read
     out = subprocess.run([str(con if con.exists() else exe), "-c", code], capture_output=True, text=True, encoding="utf-8", env=os.environ | {"PYTHONIOENCODING": "utf-8"}, creationflags=NO_WINDOW)
@@ -407,6 +423,7 @@ def make_exe():
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args == ["--make-exe"]: return print(make_exe())
+    if args == ["--shortcuts"]: return print(App().do_shortcuts({}))
     port = int(args.pop(args.index("--port") + 1)) if "--port" in args else 0
     window = "--no-window" not in args; paths = [a for a in args if not a.startswith("--")]
     if sys.stdout is None or sys.stderr is None:  # started without a console

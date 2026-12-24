@@ -1,0 +1,33 @@
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  install-and-test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+        python: ["3.10", "3.14"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      # LightCraft isn't on these machines, so the installer must say so and stop with an error after everything else worked
+      - name: Install (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call Install.cmd > out.txt 2>&1
+          type out.txt
+          findstr /C:"LightCraft wasn't found" out.txt || exit /b 1
+          if not exist ".claude\skills\preset-wizard\scripts\Preset Wizard.exe" exit /b 1
+          .venv\Scripts\python -m unittest discover tests
+      - name: Install (macOS, Linux)
+        if: runner.os != 'Windows'
+        run: |
+          python install.py | tee out.txt || true
+          grep "LightCraft wasn't found" out.txt
+          .venv/bin/python -m unittest discover tests

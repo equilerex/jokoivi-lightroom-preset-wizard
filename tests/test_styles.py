@@ -27,6 +27,19 @@ class Numbers(unittest.TestCase):
         m = s.solve(J, np.array([12., 6, 9, 11, 8, 0]), np.zeros(6))
         self.assertAlmostEqual(m[0], 1, 1); self.assertLess(abs(m[1:]).max(), 5)
 
+    def test_names_come_from_the_presets(self):
+        self.assertEqual(s.own_name(["11 Jos berlin 1", "11 jos berlin lighter"]), "11 Jos berlin")
+        self.assertEqual(s.own_name(["Harbour"]), "Harbour")
+        self.assertIsNone(s.own_name(["11 a", "11 b"]))
+
+    def test_merging_keeps_names_and_loses_nothing(self):
+        x = lambda name, frm, v=1: {"name": name, "text": "t", "bw": False, "settings": {"light.contrast": v}, "from": frm, "swatches": ["#000000"]}
+        got = s.merge([x("Golden", ["a", "b"])], [x("Warm", ["b", "a"], 5), x("Golden", ["c"])])
+        self.assertEqual([(g["name"], g["settings"]["light.contrast"]) for g in got], [("Golden", 5), ("Golden 2", 1)])
+        self.assertEqual(s.check(got), got)
+        for bad in ({}, [1], [x("n", ["a"]) | {"settings": {"light.contrast": 999}}], [x("n", ["a"]) | {"swatches": ["red;x"]}]):
+            with self.assertRaises(w.RecipeError): s.check(bad)
+
     def test_basics_stay_in_range_and_bw_gets_no_vibrance(self):
         r = s.with_basics({"light.highlights": -90}, [0.5, -40, 0, 0, 0, 10], True)
         self.assertEqual(r, {"light.highlights": -100, "light.exposure": 0.5})
