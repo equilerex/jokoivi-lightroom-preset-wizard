@@ -457,7 +457,7 @@ def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
         if abs(miss) < 1.5 and not off and not blown and not grey: break
         ev, hl = s.get("light.exposure", 0), s.get("light.highlights", 0)
         if grey: hl = min(0, hl + 10)
-        elif blown: hl = max(-40, hl - 12)
+        elif blown and not (hot and miss < 0): hl = max(-40, hl - 12)  # a hot face in a too bright photo only needs less exposure
         if not (blown and miss > 0 and (hl <= -40 or hot)):
             if abs(miss) >= 1.5: ev += max(-0.8, min(0.8, miss / 12))  # about 12 L per stop
         else: ev -= 0.2
