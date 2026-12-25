@@ -31,6 +31,6 @@ An editing assistant for LightCraft (Lightroom-compatible) that makes artistic p
 - **Correction is a loop, not a formula.** Render, measure, adjust, up to a few rounds. That also absorbs differences between LightCraft versions.
 - **The window is a local web page in its own program**, because LightCraft has no plug-in system. It talks to a running LightCraft through the control port (`--control 7980`). LightCraft's agent link was the alternative, but it is off by default and its settings page is unfinished.
 - **Styles are compared by what they do to a colour chart**, not by slider values: different sliders can give the same look.
-- **`install.py` owns setup** on every system, and GitHub runs it on Windows, macOS and Linux for each push.
+- **`install.py` owns setup** on every system, prefers Python versions the libraries support over the newest one, and GitHub runs it on Windows, macOS and Linux for each push.
 
 Mask detection: [decision 001](plans/decisions/001-where-subject-face-and-sky-masks-come-from.md).

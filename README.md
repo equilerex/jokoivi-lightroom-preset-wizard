@@ -8,7 +8,7 @@ Claude looks at your photo, writes an edit, **renders it with LightCraft's own e
 
 ## Set it up on a PC
 
-You need [LightCraft](https://github.com/storytold/lightcraft/releases) and [Python 3.10 or newer](https://www.python.org/downloads/).
+You need [LightCraft](https://github.com/storytold/lightcraft/releases) and [Python](https://www.python.org/downloads/) 3.10 to 3.14. The library that finds subject and sky doesn't support newer versions yet.
 
 1. Download this repo: **Code > Download ZIP** on GitHub, then unpack it where it can stay. Or use `git clone`.
 2. **Windows:** double-click `Install.cmd`. **macOS or Linux:** run `python3 install.py` in the folder.

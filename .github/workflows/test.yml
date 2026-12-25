@@ -20,7 +20,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: |
-          call Install.cmd > out.txt 2>&1
+          if "${{ matrix.python }}"=="3.14" (call Install.cmd > out.txt 2>&1) else (python install.py > out.txt 2>&1)
           type out.txt
           findstr /C:"LightCraft wasn't found" out.txt || exit /b 1
           if not exist ".claude\skills\preset-wizard\scripts\Preset Wizard.exe" exit /b 1
