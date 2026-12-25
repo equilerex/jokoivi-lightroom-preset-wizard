@@ -3,7 +3,7 @@ updated: 25-12-2026 00:01
 
 ## What this is
 
-The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`), style learning and set matching (`styles.py`), new presets in the person's taste (`taste.py`), and the window (`app.py`, `app.html`).
+The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`), style learning and set matching (`styles.py`), new presets in the person's taste (`taste.py`), the window (`app.py`, `app.html`), and the button that floats over LightCraft (`button.py`).
 
 ## Why it's built this way
 
@@ -21,6 +21,8 @@ The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`
 
 - LightCraft reads a preset's radial mask as if the photo were 3:2. `shape_xml` undoes that, so a radial needs the photo's shape.
 - A partial set of tone curves is ignored. All four are always written.
+- `library.select` changes what the person sees selected, so the button adds all copies at the end instead of one by one.
+- LightCraft's window runs under Xvfb (`xvfb-run lightcraft --control 7980 FOLDER`), so the button and adding copies can be tested without a desktop.
 - LightCraft refuses an empty preset, and an export never overwrites a file: it picks another name.
 - `photo.inspect` returns the bare photo (`source.path`), not wrapped in an object.
 - Find OpenCV with a plain `import cv2`. `find_spec` fails while another thread is loading it.
