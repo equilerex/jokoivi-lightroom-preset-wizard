@@ -24,7 +24,7 @@ LINK_PORT = int(os.environ.get("LIGHTCRAFT_CONTROL_PORT", 7980))
 SAVE_DIR = Path(os.environ.get("PRESET_WIZARD_OUT") or Path.home() / "Pictures" / "Preset Wizard")
 STYLES = Path(os.environ.get("PRESET_WIZARD_STYLES") or HERE / "styles" / "styles.json")  # yours, never in the repo
 TASTE = STYLES.with_name("taste.json")
-COPIED = "LightCraft made a full-size TIFF copy of this photo first, which is slow. Next time choose Open Original in Other Editor, or use the Auto edit button."
+COPIED = "LightCraft made a full-size TIFF copy of this photo first, which is slow. The Auto edit button doesn't need one. Nor does Open Original in Other Editor, once Settings > External Editing > Other editor is set to Preset Wizard.exe."
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
