@@ -27,6 +27,8 @@ Each edit starts with an automatic correction for that photo:
 - **Basics:** exposure, contrast, highlights, shadows, whites, blacks and vibrance. Haze is cleared first.
 - **Light:** separate masks for sky, subject, background and faces, each added only when the photo needs it. The card names the ones it used.
 
+- **Look:** about 40 variations of the starting looks are tried on the photo itself: warmer, more faded, graded with the photo's own colours and so on. The ones that suit it are kept: the subject stands out, there's depth, and no tones or skin break. So different photos get different looks. The starting looks are yours once you've [taught it your taste](#edits-in-your-own-taste), and six shipped ones until then.
+
 In LightCraft the sky, subject and background masks show up as "Describe" masks, and you can adjust them like any other.
 
 ### Edits in your own taste
@@ -55,6 +57,8 @@ LightCraft has no plug-ins, so this is a small window that stays on top of it. I
 2. Click **Auto edit**. Each photo gets an edited virtual copy, stacked with the original. The new copies are selected when it's done.
 3. Not the right look? Click again. The same photos get another copy with the next look.
 
+With several photos selected, the look is chosen on the first one and used for all, so a set stays together. The basics and masks are still set per photo.
+
 It uses [your learned taste](#edits-in-your-own-taste) when there is one, otherwise the shipped looks. **Choose from four looks** opens the full window with the selected photos. Drag the button anywhere and it opens there next time. If you close it, double-click the icon again to get it back.
 
 On macOS or Linux, start LightCraft with `lightcraft --control 7980` and run `button.py` next to `app.py`. It needs a Python with tkinter.
@@ -66,7 +70,9 @@ On Windows the installer puts two icons on your desktop:
 - **Preset Wizard** opens the window.
 - **LightCraft with Preset Wizard** starts LightCraft together with the [Auto edit button](#the-auto-edit-button). LightCraft runs with its control port open (`--control 7980`), so the wizard can use the photos you select there and add edits to your library. That port has no password: while LightCraft runs this way, any program on your computer can control it. It isn't reachable from the network.
 
-To start it from LightCraft's right-click menu, set **Settings > External Editing > Other editor** to the `Preset Wizard.exe` next to `app.py`. Then use **Edit In > Open Original in Other Editor**.
+To start it from LightCraft's right-click menu, set **Settings > External Editing > Other editor** to the `Preset Wizard.exe` next to `app.py`. Then use **Edit In > Open Original in Other Editor (RAW, no copy)**. Don't use **Edit in Other Editor** above it: LightCraft then first writes a full-size TIFF next to your photo, over 100 MB, and its window freezes meanwhile.
+
+If a raw opens in your image viewer instead, that setting is still empty: LightCraft then uses whatever Windows opens the file with. Enter the full path without quotes.
 
 ## Automatic presets from the command line
 
@@ -76,7 +82,7 @@ The commands below use the Python that the installer set up: `.venv/bin/python`,
 .venv/bin/python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
 ```
 
-For every photo you get four presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. Small models on your computer find faces, subject and sky. Nothing is sent anywhere. On 4 cores, a photo took about 7 seconds.
+For every photo you get four presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. Small models on your computer find faces, subject and sky. Nothing is sent anywhere. The first photo takes longest, because LightCraft's engine has to start.
 
 A preset is an `.xmp` file. When it holds a subject, sky or background mask it's an `.lcpreset`, which only LightCraft reads: `.xmp` can't store a finished selection. That mask was drawn for its own photo, so don't use such a preset on another one.
 
@@ -140,6 +146,7 @@ Clone the repo, run the installer and open the folder in Claude Code. `CLAUDE.md
 | `.claude/skills/preset-wizard/scripts/button.py` | The Auto edit button over LightCraft |
 | `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
 | `.claude/skills/preset-wizard/scripts/taste.py` | Finds your own presets, makes new ones in your taste |
+| `.claude/skills/preset-wizard/scripts/tailor.py` | Tries many looks on a photo and keeps the ones that suit it |
 | `.claude/skills/preset-wizard/scripts/balance.py`, `masks.py` | Corrects the basics; finds and lights subject and sky |
 | `looks/` | Source recipes of the shipped looks |
 | `install.py`, `Install.cmd` | Setup |

@@ -14,7 +14,7 @@
 Needs Python 3.10+, Pillow, numpy, OpenCV (faces), onnxruntime (subject and sky) and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
 Renders always go through the generated .xmp, so what you see is what the file does.
 """
-import argparse, concurrent.futures as cf, contextlib, functools, json, os, re, shutil, subprocess, sys, tempfile, threading, uuid
+import argparse, atexit, base64, concurrent.futures as cf, contextlib, functools, io, json, os, re, shutil, subprocess, sys, tempfile, threading, uuid
 if __name__ == "__main__": sys.modules["wizard"] = sys.modules["__main__"]  # balance, styles and taste import this file: one copy, one set of errors and open photos
 from pathlib import Path
 from xml.sax.saxutils import quoteattr, escape
@@ -236,14 +236,39 @@ def cli():
 
 
 class Session:
-    """One LightCraft process that keeps a photo open. Decoding a raw takes seconds, so an edit with twenty renders shouldn't do it twenty times."""
+    """One LightCraft process that keeps photos open. Starting it can take 15 seconds, because its graphics side is prepared each time,
+    and decoding a raw takes one more. So it's started once and used for one photo after another."""
     def __init__(self, photo):
-        self.n = 0; self.photo = Path(photo).resolve()
+        self.n = 0; self.seen = {}; self.photo = Path(photo).resolve()
         self.p = subprocess.Popen([cli(), "mcp", "--headless", str(self.photo)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             self.ask("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "preset-wizard", "version": "1"}})
-            self.start = self.command("develop.get", {}); self.command("develop.reset", {}); self.plain = self.command("develop.get", {}) == self.start
+            self.load(self.photo, True)
         except BaseException: self.close(); raise
+
+    def load(self, photo, first=False):
+        """Make this the open photo."""
+        self.photo = Path(photo).resolve(); key = (self.photo, self.photo.stat().st_mtime_ns)
+        if key not in self.seen:
+            if first: i = None
+            else:
+                r = self.command("library.import", {"paths": [str(self.photo)], "mode": "add"})
+                if not r.get("imported"): raise RuntimeError(f"{photo}: LightCraft couldn't open it")
+                i = r["imported"][0]; self.command("library.select", {"ids": [i], "active": i})
+            start = self.command("develop.get", {}); self.command("develop.reset", {}); self.seen[key] = (i, start, self.command("develop.get", {}) == start)
+            if first: self.seen[key] = (self.command("library.state", {})["selection"]["active"],) + self.seen[key][1:]
+        i, self.start, self.plain = self.seen[key]; self.command("library.select", {"ids": [i], "active": i})
+
+    def preview(self, path, size):
+        """The same picture as an export of this size, about ten times as fast: an export works through the full-size photo first."""
+        r = self.ask("tools/call", {"name": "render_preview", "arguments": {"max_side": size, "format": "png"}}).get("result", {})
+        data = next((c["data"] for c in r.get("content", []) if c.get("type") == "image"), None)
+        if not data or r.get("isError"): return False
+        from PIL import Image
+        with Image.open(io.BytesIO(base64.b64decode(data))) as im:
+            if max(im.size) != size: return False
+            im.convert("RGB").save(path, **({} if str(path).lower().endswith(".png") else {"quality": 95, "subsampling": 0}))
+        return True
 
     def ask(self, method, params):
         self.n += 1; self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n"); self.p.stdin.flush()
@@ -254,6 +279,7 @@ class Session:
             if r.get("id") == self.n: return r
 
     def command(self, name, params):
+        if name == "app.export" and 0 < params.get("longEdge", 0) <= 2048 and "path" in params and self.preview(params["path"], params["longEdge"]): return {}
         r = self.ask("tools/call", {"name": "command_run", "arguments": {"id": name, "params": params}}); res = r.get("result", {}); text = "".join(c.get("text", "") for c in res.get("content", []))
         if "error" in r or res.get("isError"): raise RuntimeError(f"{self.photo}: {name}: {text or r.get('error')}")
         if "structuredContent" in res: return res["structuredContent"]
@@ -273,6 +299,40 @@ class Session:
 
 
 _open = threading.local()
+_idle, _idle_lock = [], threading.Lock()  # LightCraft processes waiting for their next photo
+
+
+def session(photo):
+    """A running LightCraft with this photo open, started only when none is waiting."""
+    with _idle_lock: s = _idle.pop() if _idle else None
+    if s and len(s.seen) < 60:  # photos stay in its memory
+        try: s.load(photo); return s
+        except (OSError, ValueError, KeyError): pass  # it stopped
+        except RuntimeError: rest(s); raise
+    if s: s.close()
+    return Session(photo)
+
+
+def rest(s):
+    with _idle_lock:
+        if s.p.poll() is None and len(_idle) < 4: _idle.append(s); return
+    s.close()
+
+
+@atexit.register
+def close_all():
+    with _idle_lock: waiting = _idle[:]; _idle.clear()
+    for s in waiting: s.close()
+
+
+def warm_up():
+    """Start LightCraft ahead of the first photo, so nobody waits for it later."""
+    try:
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "warm.png"; Image.new("RGB", (64, 48), (120, 110, 100)).save(p); s = Session(p); s.preview(Path(t) / "out.png", 64); s.seen.clear()
+        rest(s)
+    except (Exception, SystemExit): pass  # the first photo will say what's wrong
 
 
 @contextlib.contextmanager
@@ -280,13 +340,13 @@ def opened(photo):
     """Keep a photo open in LightCraft for this thread, for as long as the block runs."""
     before = getattr(_open, "s", None)
     if before and before.photo == Path(photo).resolve(): yield; return
-    try: s = Session(photo)
+    try: s = session(photo)
     except (OSError, ValueError, RuntimeError): s = None  # then every call starts LightCraft on its own
     _open.s = s
     try: yield
     finally:
         _open.s = before
-        if s: s.close()
+        if s: rest(s)
 
 
 def held(f):
@@ -371,13 +431,20 @@ def render(photo, out, xmp=None, uid=None, auto=False, size=None, cmds=()):
 # ---------- measurements ----------
 
 def oklab(path):
+    """(rgb 0..1, Oklab) of a picture, at most 640 pixels wide or high. Don't change the arrays: the last few are kept."""
+    f = Path(path).stat(); return _oklab(str(path), f.st_mtime_ns, f.st_size)
+
+
+@functools.lru_cache(maxsize=6)
+def _oklab(path, *_):
     import numpy as np
     from PIL import Image
-    im = Image.open(path).convert("RGB"); im.thumbnail((640, 640))
-    rgb = np.asarray(im, dtype=np.float64) / 255
-    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    lms = np.cbrt(lin @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]]).T)
-    lab = lms @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]]).T
+    with Image.open(path) as f: im = f.convert("RGB")
+    im.thumbnail((640, 640)); px = np.asarray(im); x = np.arange(256, dtype=np.float32) / 255
+    rgb = x[px]; lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)[px]
+    lms = np.cbrt(lin @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]], np.float32).T)
+    lab = lms @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]], np.float32).T
+    rgb.flags.writeable = lab.flags.writeable = False
     return rgb, lab
 
 
@@ -588,9 +655,10 @@ def covers(a, box):
 
 
 @held
-def auto_photo(photo, out, count, size, looks_dir, taste=None, without=()):
-    """without: names of looks to pass over. taste: what taste.study made of the person's presets. Its new presets come before the shipped looks, and it sets how bright."""
-    import balance
+def auto_photo(photo, out, count, size, looks_dir, taste=None, without=(), only=None):
+    """The looks are found by trying many on this photo (tailor.py). without: names of looks to pass over. only: use this look, as returned under "style".
+    taste: what taste.study made of the person's presets. Its new presets are then the starting looks, and it sets how bright."""
+    import balance, tailor
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
     base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
     target = target_lit(before); cut = masks.find(base)
@@ -626,25 +694,33 @@ def auto_photo(photo, out, count, size, looks_dir, taste=None, without=()):
         img = work / "correction.jpg"; shoot = shooter(plain, img); corr, _ = fit(shoot, before, corr, target, 4, goals); shoot(corr)
     lab = oklab(img)[1] * 100; near = skin(img, boxes)[0]["L"] if boxes and "subject" in cut and covers(cut["subject"], boxes[0]) else None
     extra = masks.light(lab[..., 0], (lab[..., 1] ** 2 + lab[..., 2] ** 2) ** 0.5, cut, near, white)
-    done = []; corrected = img; order = [(slug(x["name"]), x | {"intent": x["text"]}) for x in (taste or {"new": []})["new"]]
-    order += [(i, load_recipe(looks_dir / f"{i}.json")) for i in pick_looks(before, 6)]
-    order = [o for o in order if o[1]["name"] not in without]
-    for n, (look_id, look) in enumerate(order):
-        if len(done) == count: break
-        img = work / f"{look_id}.jpg"
+    done = []; corrected = img
+    def dressed(look):
+        """A look on top of this photo's correction -> (recipe, sliders to start from)."""
         rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": dict(look["settings"])}
         if clear: rec["settings"]["effects.dehaze"] = min(60, rec["settings"].get("effects.dehaze", 0) + clear)
         if look.get("bw"): rec["bw"] = True
+        own = {k: rec["settings"].pop(k) for k in balance.BASICS if k in rec["settings"]}  # a look's own basics go on top of the correction
+        return rec, corr | {k: round(max(FIELDS[k][1], min(FIELDS[k][2], corr.get(k, 0) + v)), 2 if k == "light.exposure" else None) for k, v in own.items()}
+    def draw(look, name):
+        rec, start = dressed(look); f = work / name
+        render_recipe(photo, f, masks.fill(apply_people(rec | ({"masks": list(extra)} if extra else {}), start, boxes, goals, wb, inside), cut), work, aspect, tailor.SMALL); return f
+    if only: order = [only]
+    else:
+        looks = [x | {"intent": x["text"]} for x in (taste or {"new": []})["new"]] or [load_recipe(looks_dir / f"{i}.json") for i in pick_looks(before, 6)]
+        order = [x for x in tailor.fit_looks(photo, looks, corrected, draw, cut, boxes, len(without) + count + 2) if x["name"] not in without]
+    for f in work.glob("try*"): f.unlink()
+    for n, look in enumerate(order):
+        if len(done) == count: break
+        img = work / f"{slug(look['name'])}.jpg"; rec, start = dressed(look)
         shoot = shooter(rec, img, extra)
-        own = {k: rec["settings"].pop(k) for k in balance.BASICS if k in rec["settings"]}  # a preset's own basics go on top of the correction
-        start = corr | {k: round(max(FIELDS[k][1], min(FIELDS[k][2], corr.get(k, 0) + v)), 2 if k == "light.exposure" else None) for k, v in own.items()}
         s, _ = fit(shoot, before, start, target, 4 if goals else 3, goals, bool(rec.get("bw")))
         m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
         if w and len(done) + len(order) - n > count:  # others left to take its place
             print(f"  {stem}: skipped {look['name']} ({'; '.join(w)})"); continue
         r = shoot.recipe; preset = save_preset(photo, r, out / "presets", aspect)
         (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
-        done.append({"look": look["name"], "preset": str(preset), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w, "light": [x["name"] for x in r.get("masks", [])],
+        done.append({"look": look["name"], "style": {k: look[k] for k in ("name", "intent", "settings", "bw") if k in look}, "preset": str(preset), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w, "light": [x["name"] for x in r.get("masks", [])],
                      "basics": {k: s[k] for k in balance.BASICS if s.get(k)}}
                     | ({"face": {k: round(v, 1) for k, v in m["faces"][0].items()}, "people": {k: v for k, v in s.items() if v and k.startswith(("skin.", "face."))}} if faces else {}))
     return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "corrected": str(corrected), "found": sorted(cut), "variants": done} | (

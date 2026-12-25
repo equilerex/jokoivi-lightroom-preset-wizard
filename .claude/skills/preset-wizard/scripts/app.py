@@ -9,7 +9,7 @@
 A local page on 127.0.0.1, usable only with the token in its address. With LightCraft started as
 `lightcraft --control 7980` it reads the selection and adds results as virtual copies; originals and their edits stay as they are.
 """
-import concurrent.futures as cf, hmac, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, traceback, webbrowser
+import concurrent.futures as cf, hmac, json, os, re, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -24,6 +24,7 @@ LINK_PORT = int(os.environ.get("LIGHTCRAFT_CONTROL_PORT", 7980))
 SAVE_DIR = Path(os.environ.get("PRESET_WIZARD_OUT") or Path.home() / "Pictures" / "Preset Wizard")
 STYLES = Path(os.environ.get("PRESET_WIZARD_STYLES") or HERE / "styles" / "styles.json")  # yours, never in the repo
 TASTE = STYLES.with_name("taste.json")
+COPIED = "LightCraft made a full-size TIFF copy of this photo first, which is slow. The Auto edit button doesn't need one. Nor does Open Original in Other Editor, once Settings > External Editing > Other editor is set to Preset Wizard.exe."
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -351,7 +352,7 @@ def free(p):
     return q
 
 
-def workers(): return min(4, max(1, (os.cpu_count() or 2) // 3))
+def workers(): return min(2, max(1, (os.cpu_count() or 2) // 3))  # each is a LightCraft of its own, and they share one graphics card
 
 
 def ask(kind):
@@ -448,7 +449,8 @@ def main(argv=None):
         (HERE / "auto").mkdir(exist_ok=True); sys.stdout = sys.stderr = open(HERE / "auto" / "window.log", "a", encoding="utf-8", buffering=1)
     app = App(paths); srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app)); url = f"http://127.0.0.1:{srv.server_port}/?t={app.token}"
     threading.Thread(target=app.watch_link, daemon=True).start(); threading.Thread(target=srv.serve_forever, daemon=True).start()
-    if app.given: app.start(app.given, mine=bool(app.taste and app.taste["new"]))
+    if app.given: app.start(app.given, note=COPIED if any(re.search(r"-Edit(-\d+)?\.(tif|psd)$", p["path"], re.I) for p in app.given) else "", mine=bool(app.taste and app.taste["new"]))
+    else: threading.Thread(target=w.warm_up, daemon=True).start()
     if window: open_window(url)
     else: print(url, flush=True)
     while time.time() - app.seen < 180 or app.busy or (app.job and app.job["running"]): time.sleep(2)  # the window was closed: hidden windows still ask once a minute

@@ -1,5 +1,5 @@
 {
-  "next_id": 12,
+  "next_id": 13,
   "last_flush": null,
   "items": {
     "t001": {
@@ -126,6 +126,17 @@
       "ts_started": "2026-12-25T02:07:32Z",
       "ts_done": "2026-12-25T02:07:32Z",
       "ts_touched": "2026-12-25T02:07:32Z"
+    },
+    "t012": {
+      "content": [
+        "Auto edit: find looks per photo by trying many on it, instead of the same ones for every photo"
+      ],
+      "status": "done",
+      "priority": -2000,
+      "ts_created": "2026-12-25T02:36:36Z",
+      "ts_started": "2026-12-25T02:36:36Z",
+      "ts_done": "2026-12-25T02:36:36Z",
+      "ts_touched": "2026-12-25T02:36:36Z"
     }
   }
 }

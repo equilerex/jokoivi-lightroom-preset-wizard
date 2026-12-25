@@ -26,9 +26,13 @@ class Editor:
         """Edit every photo, then add all the copies at once. Returns the sentence to show."""
         self.stop = False; looks = a.App().taste, next((d for d in w.LOOKS if d.is_dir()), None)
         out = a.HERE / "auto" / time.strftime("button-%Y%m%d-%H%M%S"); made, failed, done = {}, [], 0
-        say(f"Editing {a.count(len(items), 'photo', 'photos')}…")
+        say("Trying looks on your photo…" if len(items) == 1 else f"Trying looks on the first of {len(items)} photos…"); look, first = None, 0
+        while look is None and first < len(items) and not self.stop:  # one look for the whole selection, found on its first photo
+            try: v = self.one(first, items[first], out, *looks); made[first] = (items[first], v); look = v["style"]
+            except (Exception, SystemExit): traceback.print_exc(); failed.append(Path(items[first]["path"]).name)
+            first += 1; done += 1
         with cf.ThreadPoolExecutor(a.workers()) as ex:
-            jobs = {ex.submit(self.one, n, i, out, *looks): (n, i) for n, i in enumerate(items)}
+            jobs = {ex.submit(self.one, n, i, out, *looks, look): (n, i) for n, i in enumerate(items) if n >= first}
             for j in cf.as_completed(jobs):
                 n, item = jobs[j]; done += 1
                 try: v = j.result()
@@ -40,11 +44,11 @@ class Editor:
         text = f"Added {a.count(len(made), 'edit', 'edits')}" + (f": {names.pop()}." if len(names) == 1 else ".") + " Click again for another look." if made else "" if failed else "Stopped. Nothing was added."
         return (text + (f" Couldn't edit {failed[0]}" + (f" and {len(failed) - 1} more." if len(failed) > 1 else ".") if failed else "")).strip()
 
-    def one(self, n, item, out, taste, looks):
+    def one(self, n, item, out, taste, looks, only=None):
         if self.stop: return None
         d = out / str(n); [(d / x).mkdir(parents=True, exist_ok=True) for x in ("presets", "recipes")]
         seen = self.used.setdefault(os.path.normcase(item["path"]), [])
-        r = w.auto_photo(item["path"], d, 1, 1000, looks, taste, without=seen)
+        r = w.auto_photo(item["path"], d, 1, 1000, looks, taste, without=seen, only=only)
         if not r["variants"]: seen.clear(); r = w.auto_photo(item["path"], d, 1, 1000, looks, taste)  # it has had them all
         v = r["variants"][0]; return v | {"aspect": w.aspect_of(r["original"]), "recipe": str(d / "recipes" / (Path(v["preset"]).stem + ".json"))}
 
@@ -98,6 +102,7 @@ class Button:
         self.more = tk.Button(r, text="Choose from four looks", command=self.window, font=(font, 9, "underline"), relief="flat", bd=0, fg=self.TEXT, bg=self.BACK, activebackground=self.BACK, activeforeground=self.ACCENT, disabledforeground="#8a8a8a", cursor="hand2", anchor="w", padx=0, highlightthickness=1, highlightbackground=self.BACK, highlightcolor=self.TEXT)
         self.more.pack(anchor="w", pady=(4, 0))
         r.protocol("WM_DELETE_WINDOW", self.close); r.update_idletasks(); self.place()
+        threading.Thread(target=w.warm_up, daemon=True).start()
         self.said = said; self.draw(); threading.Thread(target=self.watch, daemon=True).start(); r.after(100, self.tick)
 
     def place(self):
