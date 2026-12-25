@@ -28,7 +28,7 @@ class Numbers(unittest.TestCase):
         self.assertAlmostEqual(m[0], 1, 1); self.assertLess(abs(m[1:]).max(), 5)
 
     def test_names_come_from_the_presets(self):
-        self.assertEqual(s.own_name(["11 Jos berlin 1", "11 jos berlin lighter"]), "11 Jos berlin")
+        self.assertEqual(s.own_name(["07 Harbour Fog 1", "07 harbour fog lighter"]), "07 Harbour Fog")
         self.assertEqual(s.own_name(["Harbour"]), "Harbour")
         self.assertIsNone(s.own_name(["11 a", "11 b"]))
 
