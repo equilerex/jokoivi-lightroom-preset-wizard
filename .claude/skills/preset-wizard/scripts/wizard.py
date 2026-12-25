@@ -431,13 +431,20 @@ def render(photo, out, xmp=None, uid=None, auto=False, size=None, cmds=()):
 # ---------- measurements ----------
 
 def oklab(path):
+    """(rgb 0..1, Oklab) of a picture, at most 640 pixels wide or high. Don't change the arrays: the last few are kept."""
+    f = Path(path).stat(); return _oklab(str(path), f.st_mtime_ns, f.st_size)
+
+
+@functools.lru_cache(maxsize=6)
+def _oklab(path, *_):
     import numpy as np
     from PIL import Image
-    im = Image.open(path).convert("RGB"); im.thumbnail((640, 640))
-    rgb = np.asarray(im, dtype=np.float64) / 255
-    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    lms = np.cbrt(lin @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]]).T)
-    lab = lms @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]]).T
+    with Image.open(path) as f: im = f.convert("RGB")
+    im.thumbnail((640, 640)); px = np.asarray(im); x = np.arange(256, dtype=np.float32) / 255
+    rgb = x[px]; lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)[px]
+    lms = np.cbrt(lin @ np.array([[.4122214708, .5363325363, .0514459929], [.2119034982, .6806995451, .1073969566], [.0883024619, .2817188376, .6299787005]], np.float32).T)
+    lab = lms @ np.array([[.2104542553, .7936177850, -.0040720468], [1.9779984951, -2.4285922050, .4505937099], [.0259040371, .7827717662, -.8086757660]], np.float32).T
+    rgb.flags.writeable = lab.flags.writeable = False
     return rgb, lab
 
 

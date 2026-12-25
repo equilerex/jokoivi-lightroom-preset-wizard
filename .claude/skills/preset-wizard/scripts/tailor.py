@@ -97,6 +97,10 @@ def fit_looks(photo, looks, plain, draw, cut, boxes, count):
     from PIL import Image
     small = Path(plain).with_name("try-plain.png"); im = Image.open(plain).convert("RGB"); k = SMALL / max(im.size); im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS).save(small)
     rgb, lab = w.oklab(small); base = view(small, cut, boxes); tried = []
-    for n, (family, look) in enumerate(candidates(looks, own_colours(rgb, lab * 100))):
-        v = view(draw(look, f"try{n}.jpg"), cut, boxes); tried.append((family, look, v, score(v, base, bool(look.get("bw")))))
+    def test(family, look):
+        v = view(draw(look, f"try{len(tried)}.jpg"), cut, boxes); tried.append((family, look, v, score(v, base, bool(look.get("bw")))))
+    for look in looks: test(look["name"], look)
+    best = [t[1] for t in sorted(tried, key=lambda t: -t[3])[:4]]  # only what suits the photo is worth varying
+    for family, look in candidates(best, own_colours(rgb, lab * 100)):
+        if look["name"] != family: test(family, look)
     return choose(tried, count)
