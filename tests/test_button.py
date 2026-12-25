@@ -13,11 +13,11 @@ class Clicks(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); self.asked = []
         self.lc = FakeLightCraft({}); self.addCleanup(self.lc.server_close); self.addCleanup(self.lc.shutdown)
-        def auto(photo, out, count, size, looks, taste=None, without=()):
+        def auto(photo, out, count, size, looks, taste=None, without=(), only=None):
             self.asked.append((Path(photo).name, tuple(without)))
             if "broken" in photo: raise SystemExit("no")
-            names = [n for n in ("One", "Two") if n not in without]
-            return {"original": "o.jpg", "variants": [{"look": names[0], "preset": str(out / "presets/x.xmp")}] if names else []}
+            names = [only["name"]] if only else [n for n in ("One", "Two") if n not in without]
+            return {"original": "o.jpg", "variants": [{"look": names[0], "style": {"name": names[0]}, "preset": str(out / "presets/x.xmp")}] if names else []}
         self.copies = []
         def copy(lc, item, v): self.copies.append((Path(item["path"]).name, v["look"])); return len(self.copies)
         for x in (mock.patch.object(a, "HERE", Path(t.name)), mock.patch.object(a, "LINK_PORT", self.lc.server_address[1]), mock.patch.object(b.w, "auto_photo", auto),
