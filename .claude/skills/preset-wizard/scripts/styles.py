@@ -190,7 +190,11 @@ def swatches(img):
 
 
 def learn(paths, progress=lambda done, total: None):
-    """Presets -> {styles, presets, other, lost}. Every style says which presets it comes from."""
+    """Presets -> {styles, taste, presets, other, lost}. Every style says which presets it comes from. Of a folder, only the person's own presets count."""
+    import taste
+    paths = [Path(p) for p in paths]; own = [taste.own_files(p) if p.is_dir() else ([p], 0, 0) for p in paths]
+    skipped, packs = sum(o[1] for o in own), sum(o[2] for o in own); paths = [f for o in own for f in o[0]]
+    if not paths and skipped: raise w.RecipeError("None of those are in the User Presets group. To learn from other presets, use Pick presets.")
     with tempfile.TemporaryDirectory() as tmp:
         ps, other = read_presets(paths, tmp, progress)
         ch = Path(tmp) / "chart.jpg"
@@ -211,7 +215,7 @@ def learn(paths, progress=lambda done, total: None):
                 if off(q2) <= off(q): s, q, sw = avg, q2, sw2
             text = describe(q, plain, bw)
             styles.append({"name": own_name([x["name"] for x in m]) or text[0].upper() + text[1:], "text": text, "bw": bw, "settings": s, "from": [x["name"] for x in m], "swatches": sw})
-        return {"styles": merge([], styles), "presets": len(ps), "plain": len(ps) - len(used), "other": other,
+        return {"styles": merge([], styles), "taste": taste.study(used, plain, ch, Path(tmp)), "skipped": skipped, "packs": packs, "presets": len(ps), "plain": len(ps) - len(used), "other": other,
                 "lost": {k: sum(k in p["lost"] for p in ps) for k in ("masks", "profile")}}
 
 

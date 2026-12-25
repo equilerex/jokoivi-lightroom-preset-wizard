@@ -15,6 +15,7 @@ Needs Python 3.10+, Pillow, numpy, OpenCV (faces), onnxruntime (subject and sky)
 Renders always go through the generated .xmp, so what you see is what the file does.
 """
 import argparse, concurrent.futures as cf, contextlib, functools, json, os, re, shutil, subprocess, sys, tempfile, threading, uuid
+if __name__ == "__main__": sys.modules["wizard"] = sys.modules["__main__"]  # balance, styles and taste import this file: one copy, one set of errors and open photos
 from pathlib import Path
 from xml.sax.saxutils import quoteattr, escape
 
@@ -586,7 +587,8 @@ def covers(a, box):
 
 
 @held
-def auto_photo(photo, out, count, size, looks_dir):
+def auto_photo(photo, out, count, size, looks_dir, taste=None):
+    """taste: what taste.study made of the person's presets. Its new presets come before the shipped looks, and it sets how bright."""
     import balance
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
     base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
@@ -595,6 +597,7 @@ def auto_photo(photo, out, count, size, looks_dir):
     if faces and target > before["lit"]: target = min(target, before["lit"] + max(0, FACE_MAX - faces[0]["L"]))
     white = masks.studio(oklab(base)[1][..., 0] * 100, cut)
     if white and target < before["lit"] and not (faces and faces[0]["L"] > 90): target = before["lit"]  # a white wall is meant to be white
+    if taste and not white: target += max(-4, min(4, 0.5 * taste["bright"])) if not faces or taste["bright"] < 0 else max(0, min(4, 0.5 * taste["bright"], FACE_MAX - faces[0]["L"] - max(0, target - before["lit"])))
     wb = lc_run(photo, ("develop.wb", {"mode": "asShot"}))["develop.wb"] if boxes and Path(photo).suffix.lower() in RAW_EXT else None
 
     def shooter(recipe, img, extra=()):
@@ -622,17 +625,20 @@ def auto_photo(photo, out, count, size, looks_dir):
         img = work / "correction.jpg"; shoot = shooter(plain, img); corr, _ = fit(shoot, before, corr, target, 4, goals); shoot(corr)
     lab = oklab(img)[1] * 100; near = skin(img, boxes)[0]["L"] if boxes and "subject" in cut and covers(cut["subject"], boxes[0]) else None
     extra = masks.light(lab[..., 0], (lab[..., 1] ** 2 + lab[..., 2] ** 2) ** 0.5, cut, near, white)
-    done = []; order = pick_looks(before, 6); corrected = img
-    for look_id in order:
+    done = []; corrected = img; order = [(slug(x["name"]), x | {"intent": x["text"]}) for x in (taste or {"new": []})["new"]]
+    order += [(i, load_recipe(looks_dir / f"{i}.json")) for i in pick_looks(before, 6)]
+    for n, (look_id, look) in enumerate(order):
         if len(done) == count: break
-        look = load_recipe(looks_dir / f"{look_id}.json"); img = work / f"{look_id}.jpg"
+        img = work / f"{look_id}.jpg"
         rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": dict(look["settings"])}
         if clear: rec["settings"]["effects.dehaze"] = min(60, rec["settings"].get("effects.dehaze", 0) + clear)
         if look.get("bw"): rec["bw"] = True
         shoot = shooter(rec, img, extra)
-        s, _ = fit(shoot, before, corr, target, 4 if goals else 3, goals, bool(rec.get("bw")))
+        own = {k: rec["settings"].pop(k) for k in balance.BASICS if k in rec["settings"]}  # a preset's own basics go on top of the correction
+        start = corr | {k: round(max(FIELDS[k][1], min(FIELDS[k][2], corr.get(k, 0) + v)), 1) for k, v in own.items()}
+        s, _ = fit(shoot, before, start, target, 4 if goals else 3, goals, bool(rec.get("bw")))
         m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
-        if w and len(done) + 6 - order.index(look_id) > count:  # others left to take its place
+        if w and len(done) + len(order) - n > count:  # others left to take its place
             print(f"  {stem}: skipped {look['name']} ({'; '.join(w)})"); continue
         r = shoot.recipe; preset = save_preset(photo, r, out / "presets", aspect)
         (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
@@ -663,11 +669,13 @@ def cmd_auto(a):
     if not looks_dir: raise RecipeError("looks folder not found next to wizard.py")
     photos = find_photos(a.photos)
     if not photos: raise RecipeError("no photos found")
+    if a.taste: import taste; mine = taste.check(json.loads(Path(a.taste).read_text(encoding="utf-8")).get("taste"))
+    else: mine = None
     if find_faces_missing(): print("OpenCV not installed: faces and skin won't be corrected (pip install opencv-python-headless)")
     out = Path(a.out); [(out / d).mkdir(parents=True, exist_ok=True) for d in ("presets", "recipes")]
     results, failed = [], []
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
-        jobs = {ex.submit(auto_photo, p, out, a.variants, a.size, looks_dir): p for p in photos}
+        jobs = {ex.submit(auto_photo, p, out, a.variants, a.size, looks_dir, mine): p for p in photos}
         for j in cf.as_completed(jobs):
             try: results.append(j.result()); print(f"done {jobs[j].name}", flush=True)
             except Exception as e:  # whatever goes wrong with one photo, the others carry on
@@ -685,6 +693,15 @@ def cmd_auto(a):
         for v in r["variants"]: print(f"  {v['look']:<15} exposure {v['exposure']:+.2f}  lit {v['lit']}  {face(v['face']) + ' ' + str(v['people']) + '  ' if 'face' in v else ''}{'; '.join(v['warnings']) or 'ok'}")
     print(f"{sum(len(r['variants']) for r in results)} presets in {out / 'presets'}, sheets in {out}")
     if failed: sys.exit(f"{len(failed)} photo(s) failed, see report.json")
+
+
+def cmd_learn(a):
+    import styles
+    r = styles.learn(a.presets); t = r["taste"]
+    if not t: raise RecipeError("no presets with a style there")
+    Path(a.out).write_text(json.dumps({"styles": r["styles"], "taste": t}, indent=1, ensure_ascii=False), encoding="utf-8")
+    print(f"from {len(t['from'])} presets ({r['skipped']} in other groups and {r['packs']} from imported series left out): {t['text']}, brightness {t['bright']:+}")
+    for x in t["new"]: print(f"  {x['name']:<22} {x['text']}")
 
 
 # ---------- commands ----------
@@ -779,12 +796,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(required=True)
     p = sub.add_parser("doctor"); p.set_defaults(f=cmd_doctor)
+    p = sub.add_parser("learn"); p.add_argument("presets", nargs="+"); p.add_argument("-o", "--out", default="my-taste.json"); p.set_defaults(f=cmd_learn)
     p = sub.add_parser("analyze"); p.add_argument("photos", nargs="+"); p.add_argument("-o", "--out", default="work"); p.set_defaults(f=cmd_analyze)
     p = sub.add_parser("build"); p.add_argument("recipes", nargs="+"); p.add_argument("-o", "--out", default="presets"); p.add_argument("--photo"); p.set_defaults(f=cmd_build)
     p = sub.add_parser("try"); p.add_argument("-p", "--photos", nargs="+", required=True); p.add_argument("-r", "--recipes", nargs="+", required=True)
     p.add_argument("-o", "--out", default="work"); p.add_argument("--auto", action="store_true"); p.add_argument("--size", type=int, default=1400)
     p.add_argument("--jobs", type=int, default=3); p.set_defaults(f=cmd_try)
-    p = sub.add_parser("auto"); p.add_argument("photos", nargs="+"); p.add_argument("-o", "--out", default="auto"); p.add_argument("--variants", type=int, default=4, choices=range(1, 7))
+    p = sub.add_parser("auto"); p.add_argument("photos", nargs="+"); p.add_argument("-o", "--out", default="auto"); p.add_argument("--taste", help="file made by learn"); p.add_argument("--variants", type=int, default=4, choices=range(1, 7))
     p.add_argument("--size", type=int, default=1000); p.add_argument("--jobs", type=int, default=3); p.set_defaults(f=cmd_auto)
     p = sub.add_parser("final"); p.add_argument("photo"); p.add_argument("recipe"); p.add_argument("-o", "--out", default="out"); p.add_argument("--auto", action="store_true"); p.set_defaults(f=cmd_final)
     a = ap.parse_args()
