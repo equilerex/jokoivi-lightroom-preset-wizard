@@ -16,7 +16,7 @@ You need [LightCraft](https://github.com/storytold/lightcraft/releases) and [Pyt
 
 Run the installer again after you update or move the folder. If it can't find LightCraft, it says so and what to do.
 
-**Bring your styles along:** on the old PC, click **Save my styles to a file**. On the new one, click **Pick presets** and choose that file. They aren't in this repo because it's public.
+**Bring your taste and styles along:** on the old PC, click **Save my taste and styles to a file**. On the new one, click **Pick presets** and choose that file. They aren't in this repo because it's public.
 
 ## The window
 
@@ -29,13 +29,19 @@ Each edit starts with an automatic correction for that photo:
 
 In LightCraft the sky, subject and background masks show up as "Describe" masks, and you can adjust them like any other.
 
+### Edits in your own taste
+
+Click **Learn my taste from my presets**. The wizard studies the presets you made, makes new ones that look like yours without copying them, and offers **Edit my way**: automatic edits that use them. Only presets in Lightroom's User Presets group count, since other groups are usually downloads.
+
+Do this on each computer that has presets of yours, and again when you've made more. [The full guide](docs/learn-your-taste.md) covers where presets are kept, what gets left out, and the commands without the window.
+
 ### One style for a whole set
 
 Under **Style**, choose what the set should follow:
 
 - **Match the photo I edited:** edit one photo in LightCraft, select the set and leave that photo active. The others get the same edit.
 - **Use a preset file:** any `.xmp`, `.lrtemplate` or `.lcpreset`.
-- **Your own styles:** click **Learn from a folder of presets**, or **Pick presets** to choose single files. Presets that look alike become one style, up to eight, named after them. This runs on your computer.
+- **Your own styles:** they appear after **Learn my taste from my presets**, or after **Pick presets** for single files. Presets that look alike become one style, up to eight, named after them. This runs on your computer.
 
 Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. The light on sky, subject and background is set per photo, unless you edited the reference yourself: then its look is all that carries over. Masks aren't copied, and white balance is copied only from a photo you edited.
 
@@ -63,6 +69,8 @@ For every photo you get four presets in different styles, corrected for that pho
 A preset is an `.xmp` file. When it holds a subject, sky or background mask it's an `.lcpreset`, which only LightCraft reads: `.xmp` can't store a finished selection. That mask was drawn for its own photo, so don't use such a preset on another one.
 
 `--variants 1` to `6` sets how many styles each photo gets. Add a recipe to `looks/` to change a style everywhere.
+
+Add `--taste my-taste.json` to use [a taste learned from your presets](docs/learn-your-taste.md).
 
 ## Edit with Claude
 
@@ -118,6 +126,7 @@ Clone the repo, run the installer and open the folder in Claude Code. `CLAUDE.md
 | `.claude/skills/preset-wizard/scripts/wizard.py` | Recipe to `.xmp`, renders, contact sheets, measurements |
 | `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
 | `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
+| `.claude/skills/preset-wizard/scripts/taste.py` | Finds your own presets, makes new ones in your taste |
 | `.claude/skills/preset-wizard/scripts/balance.py`, `masks.py` | Corrects the basics; finds and lights subject and sky |
 | `looks/` | Source recipes of the shipped looks |
 | `install.py`, `Install.cmd` | Setup |

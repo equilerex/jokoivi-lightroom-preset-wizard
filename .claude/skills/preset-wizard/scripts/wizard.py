@@ -279,6 +279,7 @@ _open = threading.local()
 def opened(photo):
     """Keep a photo open in LightCraft for this thread, for as long as the block runs."""
     before = getattr(_open, "s", None)
+    if before and before.photo == Path(photo).resolve(): yield; return
     try: s = Session(photo)
     except (OSError, ValueError, RuntimeError): s = None  # then every call starts LightCraft on its own
     _open.s = s
@@ -635,7 +636,7 @@ def auto_photo(photo, out, count, size, looks_dir, taste=None):
         if look.get("bw"): rec["bw"] = True
         shoot = shooter(rec, img, extra)
         own = {k: rec["settings"].pop(k) for k in balance.BASICS if k in rec["settings"]}  # a preset's own basics go on top of the correction
-        start = corr | {k: round(max(FIELDS[k][1], min(FIELDS[k][2], corr.get(k, 0) + v)), 1) for k, v in own.items()}
+        start = corr | {k: round(max(FIELDS[k][1], min(FIELDS[k][2], corr.get(k, 0) + v)), 2 if k == "light.exposure" else None) for k, v in own.items()}
         s, _ = fit(shoot, before, start, target, 4 if goals else 3, goals, bool(rec.get("bw")))
         m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
         if w and len(done) + len(order) - n > count:  # others left to take its place

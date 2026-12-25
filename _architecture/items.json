@@ -1,5 +1,5 @@
 {
-  "next_id": 10,
+  "next_id": 11,
   "last_flush": null,
   "items": {
     "t001": {
@@ -32,23 +32,23 @@
       "content": [
         "Learn: taste profile from existing presets that steers the auto edit when there is no direction"
       ],
-      "status": "now",
+      "status": "done",
       "priority": 3000,
       "ts_created": "2026-12-25T00:02:03Z",
       "ts_started": "2026-12-25T00:02:03Z",
-      "ts_done": null,
-      "ts_touched": "2026-12-25T00:02:03Z"
+      "ts_done": "2026-12-25T01:11:59Z",
+      "ts_touched": "2026-12-25T01:11:59Z"
     },
     "t004": {
       "content": [
         "Learn: create new presets from the taste profile, dropping near copies of existing ones"
       ],
-      "status": "now",
+      "status": "done",
       "priority": 4000,
       "ts_created": "2026-12-25T00:02:03Z",
       "ts_started": "2026-12-25T00:02:03Z",
-      "ts_done": null,
-      "ts_touched": "2026-12-25T00:02:03Z"
+      "ts_done": "2026-12-25T01:11:59Z",
+      "ts_touched": "2026-12-25T01:11:59Z"
     },
     "t005": {
       "content": [
@@ -104,6 +104,17 @@
       "ts_started": null,
       "ts_done": null,
       "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t010": {
+      "content": [
+        "Run the taste learning on a large collection of someone's own presets (docs/learn-your-taste.md), judge the new presets by eye, tune steps and limits in taste.py"
+      ],
+      "status": "now",
+      "priority": 0,
+      "ts_created": "2026-12-25T01:11:59Z",
+      "ts_started": "2026-12-25T01:11:59Z",
+      "ts_done": null,
+      "ts_touched": "2026-12-25T01:11:59Z"
     }
   }
 }

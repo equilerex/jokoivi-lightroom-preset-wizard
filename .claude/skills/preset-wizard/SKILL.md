@@ -23,6 +23,8 @@ It corrects each photo's basics by rendering and measuring, lights sky, subject 
 
 If the user wants to click rather than chat, start the window: `python SCRIPTS/app.py [PHOTOS]` (`app.py` sits next to `wizard.py`). It shows the same automatic edits as cards and adds the chosen ones to LightCraft as virtual copies. It can also learn the user's styles from a folder of presets and put one style on a whole set, matched photo by photo (`styles.py`).
 
+To learn the user's taste from their presets, follow `docs/learn-your-taste.md` in the repo: `W learn FOLDER -o my-taste.json`, then `W auto PHOTOS --taste my-taste.json`. Only their own presets count. Tell them how many were used and what was left out, and look at the sheet before you report.
+
 When asked to refine learned styles, edit `styles/styles.json` next to `app.py`, only after the user agrees. Settings use the control names in `references/recipe.md`. Leave out `light.exposure` and white balance: those belong to one photo.
 
 ## Which job is it?

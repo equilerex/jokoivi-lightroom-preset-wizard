@@ -3,7 +3,7 @@ updated: 25-12-2026 00:01
 
 ## What this is
 
-The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`), style learning and set matching (`styles.py`), and the window (`app.py`, `app.html`).
+The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`), style learning and set matching (`styles.py`), new presets in the person's taste (`taste.py`), and the window (`app.py`, `app.html`).
 
 ## Why it's built this way
 
@@ -13,6 +13,8 @@ The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`
 - Goals are ranges, not targets. A photo already inside them is left alone.
 - Subject and sky selections travel as a "Describe" mask that is already filled in. `.xmp` can't hold one, so those presets are `.lcpreset`.
 - Each photo stays open in one LightCraft process while it is edited (`opened`, through `lightcraft-cli mcp --headless`). Decoding a 49 MB raw takes about 5 seconds, and starting fresh for each render made one photo take over two minutes.
+- New presets are made by trying many candidates on the colour chart and dropping most, because a render of the chart takes a tenth of a second and slider values alone don't tell whether two presets look alike.
+- A learned preset's own basics go on top of the photo's correction instead of replacing it.
 - Adding to LightCraft imports a preset, applies it to a virtual copy and deletes it again. It is deleted only if the wizard imported it, since the person may own an identical one.
 
 ## Gotchas
@@ -24,7 +26,8 @@ The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`
 - Find OpenCV with a plain `import cv2`. `find_spec` fails while another thread is loading it.
 - LightCraft 0.24 applies warmth to JPEGs more strongly than 0.23.
 - Windows shortcuts and LightCraft's "Other editor" need a real `.exe` without arguments, which is why `make_exe` exists. Its builder can't handle a name with a space, so the file is renamed after.
-
+- The steps in `taste.py` must move the chart about equally far. When the colour steps were weaker than the tone steps, only faded and deeper presets survived.
+- File dates say nothing in a copied folder, so `own_files` ignores them when they would rule out everything.
 - LightCraft reads a preset's brightness range on another scale than it stores (`stops` in `masks.py`).
 - Raising Highlights does nothing near white, so the solver would push it to the limit. It is capped for that reason.
 - Judge auto edit changes on photos spoiled on purpose (too dark, bright, flat, hazy) next to the good version. On good photos every version looks fine.

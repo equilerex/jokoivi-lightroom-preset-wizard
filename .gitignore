@@ -5,3 +5,4 @@ __pycache__/
 auto/
 Preset Wizard.exe
 styles/
+*taste*.json

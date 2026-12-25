@@ -52,15 +52,15 @@ class WithLightCraft(unittest.TestCase):
             for look in ("soft-film", "silver-print"):
                 r = json.loads((ROOT / "looks" / f"{look}.json").read_text(encoding="utf-8"))
                 for n in range(3):
-                    w.write_xmp({"name": f"{look} {n}", "kind": "photo", "settings": r["settings"] | {"light.exposure": n - 1, "light.contrast": 8 + n}} | ({"bw": True} if r.get("bw") else {}), t)
-            w.write_xmp({"name": "brighter", "kind": "photo", "settings": {"light.exposure": 1}}, t); (Path(t) / "junk.xmp").write_text("<a/>")
+                    w.write_xmp({"name": f"{look} {n}", "group": "User Presets", "kind": "photo", "settings": r["settings"] | {"light.exposure": n - 1, "light.contrast": 8 + n}} | ({"bw": True} if r.get("bw") else {}), t)
+            w.write_xmp({"name": "brighter", "group": "User Presets", "kind": "photo", "settings": {"light.exposure": 1}}, t); (Path(t) / "junk.xmp").write_text("<a/>")
             got = s.learn([t])
         self.assertEqual((got["presets"], got["plain"], got["other"]), (7, 1, 1))
         self.assertEqual(sorted(sorted({f[:-2] for f in x["from"]}) for x in got["styles"]), [["silver-print"], ["soft-film"]])
         for x in got["styles"]: self.assertNotIn("light.exposure", x["settings"]); self.assertEqual(x["settings"]["light.contrast"], 9)
 
     def test_different_looks_stay_apart(self):
-        got = s.learn([ROOT / "presets"])
+        got = s.learn(sorted((ROOT / "presets").glob("*.xmp")))
         self.assertEqual([len(x["from"]) for x in got["styles"]], [1] * 6)
 
     def test_a_set_follows_the_edited_photo(self):

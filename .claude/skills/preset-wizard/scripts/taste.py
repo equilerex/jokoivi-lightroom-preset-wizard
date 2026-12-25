@@ -79,10 +79,10 @@ def mix(a, b, parts):
     return {k: v for k, v in a.items() if not k.startswith(take)} | {k: v for k, v in b.items() if k.startswith(take)}
 
 
-def candidates(members, bw, most=120):
+def candidates(members, bw, most=70):
     """[(name of the step, settings)], starting with the ones closest to what the presets share."""
     middle = st.average(members); starts = [middle]
-    pairs = sorted(itertools.permutations(range(len(members)), 2), key=lambda p: (p[0] + p[1]) % 7)[:6]
+    pairs = sorted(itertools.permutations(range(len(members)), 2), key=lambda p: (p[0] + p[1]) % 7)[:3]
     for n, (i, j) in enumerate(pairs): starts.append(mix(members[i], members[j], (("mood",), ("colour",), ("tone",), ("mood", "finish"))[n % 4]))
     steps = [(name, stronger(add, k)) for k in (1, 1.5) for name, add in (BW_STEPS if bw else STEPS).items() if add or k == 1]
     return [(name, push(s, add)) for s in starts for name, add in steps][:most]

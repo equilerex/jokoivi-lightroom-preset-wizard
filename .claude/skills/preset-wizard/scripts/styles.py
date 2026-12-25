@@ -6,7 +6,7 @@ same thing to the chart are one style. A style keeps the usual contrast, shadows
 A set gets one style, then small per-photo changes to exposure, highlights, shadows, whites, blacks and vibrance, so the
 photos match a reference: the photo already edited by hand, or else the most typical photo of the set.
 """
-import concurrent.futures as cf, json, os, re, tempfile
+import concurrent.futures as cf, json, re, tempfile
 from pathlib import Path
 
 import masks
@@ -45,7 +45,7 @@ def chart(path):
     cols += [tuple(round(c * 255) for c in colorsys.hsv_to_rgb(h / 12, sat, val)) for sat, val in ((.75, .7), (.35, .8), (.6, .35)) for h in range(12)]
     im = Image.new("RGB", (9 * 60, 6 * 60)); d = ImageDraw.Draw(im)
     for i, c in enumerate(cols): d.rectangle([i % 9 * 60, i // 9 * 60, i % 9 * 60 + 59, i // 9 * 60 + 59], fill=c)
-    im.save(path, quality=98, subsampling=0)
+    im.save(path, quality=98, subsampling=0); return path
 
 
 def fingerprint(img):
@@ -70,7 +70,7 @@ def read_presets(paths, tmp, progress=lambda done, total: None):
     files = []
     for p in map(Path, paths): files += sorted(f for f in p.rglob("*") if f.suffix.lower() in PRESET_EXT and f.is_file()) if p.is_dir() else [p]
     if not files: raise w.RecipeError("No presets found there.")
-    ch = Path(tmp) / "chart.jpg"; chart(ch); done = 0; out = []; other = 0
+    ch = Path(tmp) / "chart.jpg"; done = 0; ch.exists() or chart(ch); out = []; other = 0
     def batch(k):
         fs = [str(f.resolve()) for f in files[k:k + 12]]
         rep = w.lc_run(ch, ("preset.import", {"paths": fs, "dryRun": True}))["preset.import"]
@@ -86,8 +86,8 @@ def read_presets(paths, tmp, progress=lambda done, total: None):
             if p.get("profile"): lost = lost + ["profile"]
             got.append({"name": p["name"], "file": p["file"], "settings": s, "bw": bw, "lost": lost, "print": fingerprint(Path(tmp) / f"{k}-{i}.png")})
         return got, len(rep.get("failed", []))
-    with cf.ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2) // 3))) as ex:
-        for got, bad in ex.map(batch, range(0, len(files), 12)):
+    with w.opened(ch):  # starting LightCraft takes seconds, a render of the chart a tenth of one
+        for got, bad in map(batch, range(0, len(files), 12)):
             out += got; other += bad; done = min(len(files), done + 12); progress(done, len(files))
     return out, other
 
@@ -195,7 +195,7 @@ def learn(paths, progress=lambda done, total: None):
     paths = [Path(p) for p in paths]; own = [taste.own_files(p) if p.is_dir() else ([p], 0, 0) for p in paths]
     skipped, packs = sum(o[1] for o in own), sum(o[2] for o in own); paths = [f for o in own for f in o[0]]
     if not paths and skipped: raise w.RecipeError("None of those are in the User Presets group. To learn from other presets, use Pick presets.")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, w.opened(chart(Path(tmp) / "chart.jpg")):
         ps, other = read_presets(paths, tmp, progress)
         ch = Path(tmp) / "chart.jpg"
         def shoot(name, s, bw):

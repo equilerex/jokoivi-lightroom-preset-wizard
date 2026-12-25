@@ -17,11 +17,13 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import styles as st
+import taste
 import wizard as w
 
 LINK_PORT = int(os.environ.get("LIGHTCRAFT_CONTROL_PORT", 7980))
 SAVE_DIR = Path(os.environ.get("PRESET_WIZARD_OUT") or Path.home() / "Pictures" / "Preset Wizard")
 STYLES = Path(os.environ.get("PRESET_WIZARD_STYLES") or HERE / "styles" / "styles.json")  # yours, never in the repo
+TASTE = STYLES.with_name("taste.json")
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -128,6 +130,8 @@ class App:
         self.learning, self.hero, self.note = None, None, ""
         try: self.styles = json.loads(STYLES.read_text(encoding="utf-8"))
         except (OSError, ValueError): self.styles = []
+        try: self.taste = taste.check(json.loads(TASTE.read_text(encoding="utf-8")))
+        except (OSError, ValueError, w.RecipeError): self.taste = None
         self.looks = next((d for d in w.LOOKS if d.is_dir()), None)
 
     def watch_link(self):
@@ -142,19 +146,19 @@ class App:
     def state(self):
         self.seen = time.time(); j = self.job
         return {"link": self.link, "given": len(self.given), "canLaunch": bool(w.installed("lightcraft.exe")), "windows": os.name == "nt", "saveDir": str(SAVE_DIR),
-                "styles": [{"name": s["name"], "text": s["text"], "count": len(s["from"]), "from": s["from"][:12], "swatches": s["swatches"]} for s in self.styles], "learning": self.learning, "hero": self.hero,
+                "styles": [{"name": s["name"], "text": s["text"], "count": len(s["from"]), "from": s["from"][:12], "swatches": s["swatches"]} for s in self.styles], "taste": self.taste and {"text": self.taste["text"], "count": len(self.taste["from"]), "new": [x["name"] for x in self.taste["new"]], "swatches": self.taste["new"][0]["swatches"] if self.taste["new"] else []}, "learning": self.learning, "hero": self.hero,
                 "job": j and {"id": j["id"], "total": j["total"], "done": j["done"], "running": j["running"], "set": j["set"], "note": j["note"], "results": [self.public(r) for r in j["results"]], "failed": j["failed"]}}
 
     @staticmethod
     def public(r):
         return {"n": r["n"], "name": Path(r["path"]).name, "faces": r["faces"], "variants": [{"look": v["look"], "warnings": v["warnings"], "basics": v.get("basics"), "light": v.get("light", []), "reference": v.get("reference", False)} for v in r["variants"]]}
 
-    def start(self, items, style=None, hero=None, note=""):
+    def start(self, items, style=None, hero=None, note="", mine=False):
         with self.lock:
             if self.job and self.job["running"]: raise Sorry("It's still working on the last photos.")
             if not items: raise Sorry("No photos found there.")
             out = HERE / "auto" / time.strftime("window-%Y%m%d-%H%M%S")
-            self.job = job = {"id": out.name, "out": out, "total": len(items), "done": 0, "running": True, "stop": False, "set": style["name"] if style else None, "note": note, "results": [], "failed": []}
+            self.job = job = {"id": out.name, "out": out, "total": len(items), "done": 0, "running": True, "stop": False, "set": style["name"] if style else None, "note": note, "results": [], "failed": [], "taste": self.taste if mine else None}
         threading.Thread(target=self.work_set if style else self.work, args=(job, items) + ((style, hero) if style else ()), daemon=True).start()
 
     def work_set(self, job, items, style, hero):
@@ -169,7 +173,7 @@ class App:
 
     def style(self, key):
         """What the person chose -> (style, reference photo, a note to show). None is four looks to choose from."""
-        if key in (None, "looks"): return None, None, ""
+        if key in (None, "looks", "mine"): return None, None, ""
         if key == "photo":
             path, style, lost = edited_photo()
             return style, path, "The masks on your reference photo weren't copied: they only fit that photo." if lost else ""
@@ -188,7 +192,7 @@ class App:
             if job["stop"]: return
             try:
                 d = job["out"] / str(n); [(d / x).mkdir(parents=True, exist_ok=True) for x in ("presets", "recipes")]
-                r = w.auto_photo(item["path"], d, 4, 1000, self.looks); aspect = w.aspect_of(r["original"])
+                r = w.auto_photo(item["path"], d, 4, 1000, self.looks, job["taste"]); aspect = w.aspect_of(r["original"])
                 for v in r["variants"]: v |= {"aspect": aspect, "recipe": str(d / "recipes" / (Path(v["preset"]).stem + ".json"))}
                 with self.lock: job["results"].append(item | {"n": n, "faces": r.get("faces", 0), "original": r["original"], "variants": r["variants"]}); job["results"].sort(key=lambda r: r["n"])
             except (Exception, SystemExit) as e:
@@ -219,30 +223,36 @@ class App:
         if hero:
             items = [i for i in items if not same(i["path"], hero)]
             if not items: raise Sorry("Select the rest of the set too: the active photo is the reference.")
-        return self.start(items, style, hero, note)
+        return self.start(items, style, hero, note, a.get("style") == "mine")
 
     def do_learn(self, a):
         if self.learning: raise Sorry("It's still reading your presets.")
         paths = ask("some" if a.get("files") else "presets")
         if not paths: return
         if paths[0].lower().endswith(".json"):
-            try: new = st.check(json.loads(Path(paths[0]).read_text(encoding="utf-8")))
-            except (OSError, ValueError, w.RecipeError): raise Sorry("That isn't a styles file saved by Preset Wizard.") from None
-            self.styles = st.merge(self.styles, new); self.save_styles(); return f"Loaded {count(len(new), 'style', 'styles')}."
+            try:
+                f = json.loads(Path(paths[0]).read_text(encoding="utf-8")); new = st.check(f["styles"] if isinstance(f, dict) else f)
+                theirs = taste.check(f["taste"]) if isinstance(f, dict) and f.get("taste") else None
+            except (OSError, ValueError, KeyError, w.RecipeError): raise Sorry("That isn't a styles file saved by Preset Wizard.") from None
+            self.styles = st.merge(self.styles, new); self.taste = theirs or self.taste; self.save_styles()
+            return f"Loaded {count(len(new), 'style', 'styles')}" + (f" and the taste learned from {count(len(theirs['from']), 'preset', 'presets')}." if theirs else ".")
         self.learning = {"done": 0, "total": 0}
         try:
             r = st.learn(paths, lambda done, total: setattr(self, "learning", {"done": done, "total": total}))
         except w.RecipeError as e: raise Sorry(str(e)) from None
         finally: self.learning = None
         if not r["styles"]: raise Sorry("I found no presets with a style there. They end in .xmp, .lrtemplate or .lcpreset.")
-        self.styles = st.merge(self.styles, r["styles"]); self.save_styles(); used = sum(len(s["from"]) for s in r["styles"])
-        return (f"Read {count(r['presets'], 'preset', 'presets')} and found {count(len(r['styles']), 'style', 'styles')}, from {used} of them."
+        self.styles = st.merge(self.styles, r["styles"]); self.taste = r["taste"]; self.save_styles(); n = len(r["taste"]["from"])
+        left = " and ".join([f"{r['skipped']} in other groups"] * bool(r["skipped"]) + [f"{r['packs']} from an imported series"] * bool(r["packs"]))
+        return (f"Learned your taste from {count(n, 'preset', 'presets')} and made {count(len(r['taste']['new']), 'new look', 'new looks')} from it." + (f" Left out: {left}." if left else "")
+                + (" With so few presets it's a first guess." if n < 10 else "")
                 + (f" Masks in {r['lost']['masks']} were left out." if r["lost"]["masks"] else "")
                 + (f" {r['lost']['profile']} use an Adobe or camera profile that may look different in LightCraft." if r["lost"]["profile"] else ""))
 
     def save_styles(self):
         STYLES.parent.mkdir(parents=True, exist_ok=True); tmp = STYLES.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.styles, indent=1, ensure_ascii=False), encoding="utf-8"); tmp.replace(STYLES)
+        if self.taste: TASTE.write_text(json.dumps(self.taste, indent=1, ensure_ascii=False), encoding="utf-8")
 
     def do_rename(self, a):
         name = str(a.get("name", "")).strip()[:40]
@@ -255,8 +265,8 @@ class App:
         """The styles as one file, for another computer or a backup."""
         if not self.styles: raise Sorry("There are no styles to save yet.")
         SAVE_DIR.mkdir(parents=True, exist_ok=True); p = free(SAVE_DIR / "My styles.json")
-        p.write_text(json.dumps(self.styles, indent=1, ensure_ascii=False), encoding="utf-8")
-        return f"Saved your styles as {p}. On another computer, open that file with Pick presets."
+        p.write_text(json.dumps({"styles": self.styles, "taste": self.taste}, indent=1, ensure_ascii=False), encoding="utf-8")
+        return f"Saved your styles and taste as {p}. On another computer, open that file with Pick presets."
 
     def do_claude(self, a):
         """A request to paste into Claude. Nothing is sent from here."""
@@ -300,6 +310,8 @@ class App:
         for f in self.looks.glob("*.json"): w.write_xmp(w.load_recipe(f), d)
         for n, s in enumerate(self.styles, 1):
             made, _ = w.write_xmp({"name": s["name"], "kind": "photo", "group": "My styles", "settings": s["settings"]} | ({"bw": True} if s["bw"] else {}), d); made.replace(d / f"mine-{n}.xmp")
+        for n, s in enumerate((self.taste or {"new": []})["new"], 1):
+            made, _ = w.write_xmp({"name": s["name"], "kind": "photo", "group": "My taste", "settings": s["settings"]} | ({"bw": True} if s["bw"] else {}), d); made.replace(d / f"taste-{n}.xmp")
         return str(d)
 
     def do_open(self, a):

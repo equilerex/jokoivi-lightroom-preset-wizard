@@ -25,12 +25,13 @@ An editing assistant for LightCraft (Lightroom-compatible) that makes artistic p
 
 ## Shape
 
-`wizard.py` is the engine: recipe (JSON) to `.xmp`, render, measure, correct. `styles.py` reads presets and matches sets. `app.py` with `app.html` is the window. `SKILL.md` lets Claude Code drive the same engine, which today is the only way to do part 1.
+`wizard.py` is the engine: recipe (JSON) to `.xmp`, render, measure, correct. `styles.py` reads presets and matches sets. `taste.py` makes new presets from the person's own. `app.py` with `app.html` is the window. `SKILL.md` lets Claude Code drive the same engine, which today is the only way to do part 1.
 
 - **LightCraft renders everything.** Presets are judged with the engine that will show them, through `lightcraft-cli`. No second renderer to keep in step.
 - **Correction is a loop, not a formula.** Render, measure, adjust, up to a few rounds. That also absorbs differences between LightCraft versions.
 - **The window is a local web page in its own program**, because LightCraft has no plug-in system. It talks to a running LightCraft through the control port (`--control 7980`). LightCraft's agent link was the alternative, but it is off by default and its settings page is unfinished.
 - **Styles are compared by what they do to a colour chart**, not by slider values: different sliders can give the same look.
+- **Only the person's own presets teach the taste.** That means the User Presets group, minus numbered series imported in one go. Downloads are mostly things they tried and dropped.
 - **`install.py` owns setup** on every system, prefers Python versions the libraries support over the newest one, and GitHub runs it on Windows, macOS and Linux for each push.
 
 Mask detection: [decision 001](plans/decisions/001-where-subject-face-and-sky-masks-come-from.md).

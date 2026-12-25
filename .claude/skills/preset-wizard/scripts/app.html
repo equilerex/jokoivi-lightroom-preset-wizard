@@ -80,9 +80,9 @@
       <legend>1. Style</legend>
       <div class="styles" id="styles"></div>
       <div class="row" style="margin-top:12px">
-        <button data-do="learn" id="learn">Learn from a folder of presets</button>
+        <button data-do="learn" id="learn">Learn my taste from my presets</button>
         <button id="some">Pick presets</button>
-        <button class="plain" data-do="keep" id="keep" hidden>Save my styles to a file</button>
+        <button class="plain" data-do="keep" id="keep" hidden>Save my taste and styles to a file</button>
         <button class="plain" data-do="claude" id="claude" hidden>Copy a request for Claude to refine my styles</button>
       </div>
     </fieldset>
@@ -138,7 +138,7 @@
 
 <script>
 const $ = id => document.getElementById(id), token = new URLSearchParams(location.search).get('t')
-const picked = new Set(); let state = {}, jobId, shown = new Set(), leftJob, big = null, sending = false, chosen = 'looks', drawnStyles = ''
+const picked = new Set(); let state = {}, jobId, shown = new Set(), leftJob, big = null, sending = false, chosen = 'looks', drawnStyles = '', choseSelf = false
 const img = (n, v) => `/img?t=${encodeURIComponent(token)}&j=${jobId}&n=${n}&v=${v}`
 const plural = (n, a, b) => `${n} ${n === 1 ? a : b}`
 
@@ -175,17 +175,19 @@ function card(r, v, k) {
 const how = b => Object.entries(b).filter(([k, x]) => Math.abs(x) >= (k === 'light.exposure' ? 0.05 : 2)).map(([k, x]) => `${k.split('.')[1][0].toUpperCase()}${k.split('.')[1].slice(1)} ${x > 0 ? '+' : '−'}${Math.abs(x)}`).join(', ') || 'No changes needed'
 
 function drawStyles() {
-  const h = state.hero, l = state.link || {}, list = [
+  const h = state.hero, l = state.link || {}, m = state.taste, list = [
+    ...(m?.new.length ? [{ id: 'mine', name: 'Edit my way', swatches: m.swatches, title: m.new.join('\n'), text: `Finished edits with new looks in your taste (${m.text}), learned from ${plural(m.count, 'preset', 'presets')}.${m.count < 10 ? ' A first guess: more presets make it better.' : ''}` }] : []),
     { id: 'looks', name: 'Show me four looks', text: 'Four different finished edits of each photo.' },
     { id: 'photo', name: 'Match the photo I edited', off: !h?.edited, text: h?.edited ? `The whole set follows your edit of ${h.name}, the active photo in LightCraft.` : l.on ? 'Edit one photo of the set in LightCraft and leave it active.' : 'Needs the link to LightCraft.' },
     { id: 'file', name: 'Use a preset file', text: 'One of your presets on the whole set.' },
     ...(state.styles || []).map((s, i) => ({ id: String(i), name: s.name, mine: true, swatches: s.swatches, title: s.from.join('\n'), text: `${s.name.toLowerCase() === s.text ? '' : s.text[0].toUpperCase() + s.text.slice(1) + '. '}From ${plural(s.count, 'preset', 'presets')}.` }))]
-  const key = JSON.stringify(list)
+  if (!choseSelf && list[0].id === 'mine') chosen = 'mine'
+  const key = JSON.stringify([list, chosen])
   if (!list.some(s => s.id === chosen && !s.off)) { chosen = 'looks'; drawnStyles = '' }
   if (key !== drawnStyles) {
     drawnStyles = key; const focus = document.activeElement?.name === 'style'
     $('styles').replaceChildren(...list.map(s => {
-      const r = el('input', { type: 'radio', name: 'style', value: s.id, disabled: !!s.off, checked: s.id === chosen, onchange: () => { chosen = s.id; draw() } })
+      const r = el('input', { type: 'radio', name: 'style', value: s.id, disabled: !!s.off, checked: s.id === chosen, onchange: () => { chosen = s.id; choseSelf = true; draw() } })
       const box = el('label', { className: 'style', title: s.title || '' }, r, el('strong', { textContent: s.name }))
       if (s.swatches) box.append(el('span', { className: 'sw' }, ...s.swatches.map(c => { const i = el('i'); i.style.background = c; return i })))
       box.append(el('small', { textContent: s.text }))
@@ -197,9 +199,9 @@ function drawStyles() {
     if (focus) document.querySelector('[name=style]:checked')?.focus()
   }
   const t = state.learning
-  $('learn').textContent = t ? (t.total ? `Reading presets, ${t.done} of ${t.total}…` : 'Reading presets…') : 'Learn from a folder of presets'
+  $('learn').textContent = t ? (t.total ? `Reading presets, ${t.done} of ${t.total}…` : 'Reading presets…') : 'Learn my taste from my presets'
   $('claude').hidden = $('keep').hidden = !state.styles?.length; $('some').disabled = sending
-  $('what').textContent = (chosen === 'looks' ? 'Any photos. ' : 'Photos from one set, in similar light. Each gets the same style, with exposure, highlights, shadows, whites, blacks and vibrance adjusted so they match. ') + "Your originals aren't changed."
+  $('what').textContent = (['looks', 'mine'].includes(chosen) ? 'Any photos. ' : 'Photos from one set, in similar light. Each gets the same style, with exposure, highlights, shadows, whites, blacks and vibrance adjusted so they match. ') + "Your originals aren't changed."
 }
 function draw() {
   drawStyles(); const j = state.job, l = state.link || {}, working = j && j.id !== leftJob
