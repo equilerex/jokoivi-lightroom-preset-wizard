@@ -1,0 +1,49 @@
+{
+  "name": "Soft Film",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "Colour negative on a calm day: lifted blacks, creamy highlights, olive greens, low-key colour.",
+  "settings": {
+    "curve.master": [
+      [0, 16],
+      [48, 52],
+      [128, 134],
+      [200, 204],
+      [255, 246]
+    ],
+    "curve.red": [
+      [0, 0],
+      [64, 61],
+      [192, 195],
+      [255, 255]
+    ],
+    "curve.green": [
+      [0, 0],
+      [255, 255]
+    ],
+    "curve.blue": [
+      [0, 6],
+      [64, 66],
+      [192, 187],
+      [255, 246]
+    ],
+    "mixer.green.hue": -22,
+    "mixer.green.sat": -28,
+    "mixer.yellow.hue": -8,
+    "mixer.yellow.sat": -14,
+    "mixer.blue.hue": -8,
+    "mixer.blue.sat": -14,
+    "mixer.orange.sat": -5,
+    "mixer.orange.lum": 5,
+    "mixer.red.sat": -8,
+    "grading.shadows.hue": 205,
+    "grading.shadows.sat": 7,
+    "grading.highlights.hue": 45,
+    "grading.highlights.sat": 8,
+    "grading.blending": 60,
+    "effects.clarity": -5,
+    "grain.amount": 16,
+    "grain.size": 28,
+    "grain.roughness": 45
+  }
+}

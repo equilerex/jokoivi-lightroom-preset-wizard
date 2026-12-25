@@ -1,0 +1,26 @@
+{
+  "name": "Clean Depth",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "Polish without a visible style: a little more depth and separation, true colours.",
+  "settings": {
+    "curve.master": [
+      [0, 0],
+      [56, 49],
+      [128, 130],
+      [196, 204],
+      [255, 255]
+    ],
+    "effects.clarity": 8,
+    "effects.texture": 6,
+    "mixer.orange.sat": -4,
+    "mixer.orange.lum": 4,
+    "mixer.blue.lum": -8,
+    "mixer.aqua.sat": -6,
+    "mixer.green.sat": -8,
+    "mixer.yellow.hue": -4,
+    "vignette.amount": -8,
+    "vignette.midpoint": 45,
+    "vignette.feather": 80
+  }
+}

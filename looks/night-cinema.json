@@ -1,0 +1,38 @@
+{
+  "name": "Night Cinema",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "Dense blue-green shadows against warm lights. Made for dusk, streets and interiors.",
+  "settings": {
+    "curve.master": [
+      [0, 4],
+      [40, 28],
+      [96, 88],
+      [160, 168],
+      [215, 224],
+      [255, 250]
+    ],
+    "grading.shadows.hue": 205,
+    "grading.shadows.sat": 15,
+    "grading.midtones.hue": 40,
+    "grading.midtones.sat": 3,
+    "grading.highlights.hue": 38,
+    "grading.highlights.sat": 14,
+    "grading.blending": 45,
+    "grading.balance": -10,
+    "mixer.green.hue": 18,
+    "mixer.green.sat": -30,
+    "mixer.yellow.hue": -16,
+    "mixer.yellow.sat": -12,
+    "mixer.blue.hue": -9,
+    "mixer.blue.sat": -12,
+    "mixer.purple.sat": -30,
+    "mixer.magenta.sat": -25,
+    "mixer.orange.lum": 4,
+    "vignette.amount": -14,
+    "vignette.midpoint": 38,
+    "vignette.feather": 85,
+    "grain.amount": 12,
+    "grain.size": 30
+  }
+}

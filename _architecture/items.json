@@ -1,0 +1,120 @@
+{
+  "next_id": 11,
+  "last_flush": null,
+  "items": {
+    "t001": {
+      "content": [
+        "Auto edit: correct contrast, whites, blacks and vibrance per photo, not only in sets"
+      ],
+      "status": "done",
+      "priority": 1000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": "2026-12-25T00:23:02Z",
+      "ts_touched": "2026-12-25T00:23:02Z"
+    },
+    "t002": {
+      "content": [
+        "Auto edit: light subject, face and sky separately",
+        "",
+        "- No confident detection, no mask",
+        "- Keep a mask that already exists instead of adding a second",
+        "- Per decision 001"
+      ],
+      "status": "done",
+      "priority": 2000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": "2026-12-25T00:23:02Z",
+      "ts_touched": "2026-12-25T00:23:02Z"
+    },
+    "t003": {
+      "content": [
+        "Learn: taste profile from existing presets that steers the auto edit when there is no direction"
+      ],
+      "status": "done",
+      "priority": 3000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": "2026-12-25T01:11:59Z",
+      "ts_touched": "2026-12-25T01:11:59Z"
+    },
+    "t004": {
+      "content": [
+        "Learn: create new presets from the taste profile, dropping near copies of existing ones"
+      ],
+      "status": "done",
+      "priority": 4000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": "2026-12-25T01:11:59Z",
+      "ts_touched": "2026-12-25T01:11:59Z"
+    },
+    "t005": {
+      "content": [
+        "Create: request box in the window for a new preset or changes to one"
+      ],
+      "status": "now",
+      "priority": 5000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": null,
+      "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t006": {
+      "content": [
+        "Window: arrange it around create, auto edit and learn"
+      ],
+      "status": "now",
+      "priority": 6000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": "2026-12-25T00:02:03Z",
+      "ts_done": null,
+      "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t007": {
+      "content": [
+        "Test in LightCraft on Windows: control link, adding copies, Edit In"
+      ],
+      "status": "parked",
+      "priority": 7000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": null,
+      "ts_done": null,
+      "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t008": {
+      "content": [
+        "Test the presets in Adobe Lightroom"
+      ],
+      "status": "parked",
+      "priority": 8000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": null,
+      "ts_done": null,
+      "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t009": {
+      "content": [
+        "Styles learned from presets carry over their masks"
+      ],
+      "status": "parked",
+      "priority": 9000,
+      "ts_created": "2026-12-25T00:02:03Z",
+      "ts_started": null,
+      "ts_done": null,
+      "ts_touched": "2026-12-25T00:02:03Z"
+    },
+    "t010": {
+      "content": [
+        "Run the taste learning on a large collection of someone's own presets (docs/learn-your-taste.md), judge the new presets by eye, tune steps and limits in taste.py"
+      ],
+      "status": "now",
+      "priority": 0,
+      "ts_created": "2026-12-25T01:11:59Z",
+      "ts_started": "2026-12-25T01:11:59Z",
+      "ts_done": null,
+      "ts_touched": "2026-12-25T01:11:59Z"
+    }
+  }
+}

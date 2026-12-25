@@ -1,0 +1,34 @@
+{
+  "name": "Northern Quiet",
+  "group": "JooKoi Looks",
+  "kind": "look",
+  "intent": "Overcast coast: cool shadows, muted colour, skin and wood stay warm.",
+  "settings": {
+    "curve.master": [
+      [0, 12],
+      [52, 50],
+      [128, 128],
+      [200, 200],
+      [255, 248]
+    ],
+    "grading.shadows.hue": 220,
+    "grading.shadows.sat": 14,
+    "grading.midtones.hue": 212,
+    "grading.midtones.sat": 6,
+    "grading.highlights.hue": 200,
+    "grading.highlights.sat": 4,
+    "grading.blending": 55,
+    "mixer.red.sat": -14,
+    "mixer.orange.sat": -10,
+    "mixer.yellow.sat": -34,
+    "mixer.yellow.hue": -10,
+    "mixer.green.sat": -45,
+    "mixer.green.hue": 12,
+    "mixer.aqua.sat": -15,
+    "mixer.blue.sat": -20,
+    "mixer.blue.hue": -6,
+    "effects.clarity": 6,
+    "grain.amount": 10,
+    "grain.size": 25
+  }
+}

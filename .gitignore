@@ -1,0 +1,8 @@
+work/
+out/
+__pycache__/
+.venv/
+auto/
+Preset Wizard.exe
+styles/
+*taste*.json
