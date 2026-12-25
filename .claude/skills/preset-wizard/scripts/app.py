@@ -320,21 +320,25 @@ class App:
         else: subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(SAVE_DIR)])
 
     def do_launch(self, a):
-        exe = w.installed("lightcraft.exe")
-        if not exe: raise Sorry("I couldn't find LightCraft on this computer.")
-        if "lightcraft.exe" in subprocess.run(["tasklist", "/FI", "IMAGENAME eq lightcraft.exe"], capture_output=True, text=True, creationflags=NO_WINDOW).stdout.lower():
-            raise Sorry("LightCraft is already open without the link. Close it, then press this button again.")
-        subprocess.Popen([exe, "--control", str(LINK_PORT)], creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
-        return "Opening LightCraft…"
+        import button
+        if not w.installed("lightcraft.exe"): raise Sorry("I couldn't find LightCraft on this computer.")
+        if not self.link["on"] and button.lightcraft_open(): raise Sorry("LightCraft is already open without the link. Close it, then press this button again.")
+        subprocess.Popen(button_command(), creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))  # opens LightCraft too
+        return "Opening LightCraft, with an Auto edit button that floats over it…"
 
     def do_shortcuts(self, a):
         exe = make_exe(); lc = w.installed("lightcraft.exe")
-        links = [("Preset Wizard", exe, "")] + ([("LightCraft with Preset Wizard", lc, f"--control {LINK_PORT}")] if lc else [])
+        links = [("Preset Wizard", exe, "", exe)] + ([("LightCraft with Preset Wizard", button_command()[0], f'"{button_command()[1]}"', lc)] if lc else [])
         q = lambda s: "'" + str(s).replace("'", "''") + "'"
         ps = "$s = New-Object -ComObject WScript.Shell; $d = [Environment]::GetFolderPath('Desktop');" + "".join(
-            f"$l = $s.CreateShortcut((Join-Path $d {q(n + '.lnk')})); $l.TargetPath = {q(t)}; $l.Arguments = {q(args)}; $l.Save();" for n, t, args in links)
+            f"$l = $s.CreateShortcut((Join-Path $d {q(n + '.lnk')})); $l.TargetPath = {q(t)}; $l.Arguments = {q(args)}; $l.IconLocation = {q(f'{icon},0')}; $l.Save();" for n, t, args, icon in links)
         subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], check=True, creationflags=NO_WINDOW)
         return "Shortcuts are on your desktop."
+
+
+def button_command():
+    """Starts the floating button without a console window."""
+    exe = Path(sys.executable); quiet = exe.with_name("pythonw.exe"); return [str(quiet if quiet.exists() else exe), str(HERE / "button.py")]
 
 
 def count(n, one, many): return f"{n} {one if n == 1 else many}"
@@ -444,7 +448,7 @@ def main(argv=None):
         (HERE / "auto").mkdir(exist_ok=True); sys.stdout = sys.stderr = open(HERE / "auto" / "window.log", "a", encoding="utf-8", buffering=1)
     app = App(paths); srv = ThreadingHTTPServer(("127.0.0.1", port), handler(app)); url = f"http://127.0.0.1:{srv.server_port}/?t={app.token}"
     threading.Thread(target=app.watch_link, daemon=True).start(); threading.Thread(target=srv.serve_forever, daemon=True).start()
-    if app.given: app.start(app.given)
+    if app.given: app.start(app.given, mine=bool(app.taste and app.taste["new"]))
     if window: open_window(url)
     else: print(url, flush=True)
     while time.time() - app.seen < 180 or app.busy or (app.job and app.job["running"]): time.sleep(2)  # the window was closed: hidden windows still ask once a minute

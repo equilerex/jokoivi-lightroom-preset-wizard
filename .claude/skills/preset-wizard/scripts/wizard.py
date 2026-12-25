@@ -588,8 +588,8 @@ def covers(a, box):
 
 
 @held
-def auto_photo(photo, out, count, size, looks_dir, taste=None):
-    """taste: what taste.study made of the person's presets. Its new presets come before the shipped looks, and it sets how bright."""
+def auto_photo(photo, out, count, size, looks_dir, taste=None, without=()):
+    """without: names of looks to pass over. taste: what taste.study made of the person's presets. Its new presets come before the shipped looks, and it sets how bright."""
     import balance
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
     base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
@@ -628,6 +628,7 @@ def auto_photo(photo, out, count, size, looks_dir, taste=None):
     extra = masks.light(lab[..., 0], (lab[..., 1] ** 2 + lab[..., 2] ** 2) ** 0.5, cut, near, white)
     done = []; corrected = img; order = [(slug(x["name"]), x | {"intent": x["text"]}) for x in (taste or {"new": []})["new"]]
     order += [(i, load_recipe(looks_dir / f"{i}.json")) for i in pick_looks(before, 6)]
+    order = [o for o in order if o[1]["name"] not in without]
     for n, (look_id, look) in enumerate(order):
         if len(done) == count: break
         img = work / f"{look_id}.jpg"

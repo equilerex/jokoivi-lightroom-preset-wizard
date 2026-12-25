@@ -47,12 +47,24 @@ Every photo then gets its own exposure, highlights, shadows, whites, blacks and 
 
 **Copy a request for Claude** puts a text on your clipboard that asks Claude to name and refine the styles. The wizard itself sends nothing.
 
+### The Auto edit button
+
+LightCraft has no plug-ins, so this is a small window that stays on top of it. It comes with the **LightCraft with Preset Wizard** icon.
+
+1. Select one or more photos in LightCraft.
+2. Click **Auto edit**. Each photo gets an edited virtual copy, stacked with the original. The new copies are selected when it's done.
+3. Not the right look? Click again. The same photos get another copy with the next look.
+
+It uses [your learned taste](#edits-in-your-own-taste) when there is one, otherwise the shipped looks. **Choose from four looks** opens the full window with the selected photos. Drag the button anywhere and it opens there next time. If you close it, double-click the icon again to get it back.
+
+On macOS or Linux, start LightCraft with `lightcraft --control 7980` and run `button.py` next to `app.py`. It needs a Python with tkinter.
+
 ### Icons and LightCraft
 
 On Windows the installer puts two icons on your desktop:
 
 - **Preset Wizard** opens the window.
-- **LightCraft with Preset Wizard** starts LightCraft with its control port open (`--control 7980`). The wizard then uses the photos you select there and adds edits to your library. That port has no password: while LightCraft runs this way, any program on your computer can control it. It isn't reachable from the network.
+- **LightCraft with Preset Wizard** starts LightCraft together with the [Auto edit button](#the-auto-edit-button). LightCraft runs with its control port open (`--control 7980`), so the wizard can use the photos you select there and add edits to your library. That port has no password: while LightCraft runs this way, any program on your computer can control it. It isn't reachable from the network.
 
 To start it from LightCraft's right-click menu, set **Settings > External Editing > Other editor** to the `Preset Wizard.exe` next to `app.py`. Then use **Edit In > Open Original in Other Editor**.
 
@@ -125,6 +137,7 @@ Clone the repo, run the installer and open the folder in Claude Code. `CLAUDE.md
 | `.claude/skills/preset-wizard/references/` | Grading guidance and the recipe format |
 | `.claude/skills/preset-wizard/scripts/wizard.py` | Recipe to `.xmp`, renders, contact sheets, measurements |
 | `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
+| `.claude/skills/preset-wizard/scripts/button.py` | The Auto edit button over LightCraft |
 | `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
 | `.claude/skills/preset-wizard/scripts/taste.py` | Finds your own presets, makes new ones in your taste |
 | `.claude/skills/preset-wizard/scripts/balance.py`, `masks.py` | Corrects the basics; finds and lights subject and sky |
