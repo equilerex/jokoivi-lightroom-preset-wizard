@@ -6,11 +6,19 @@ Claude looks at your photo, writes an edit, **renders it with LightCraft's own e
 
 ![Six looks on four photos](docs/looks.jpg)
 
-## The window
+## Set it up on a PC
 
-```sh
-python .claude/skills/preset-wizard/scripts/app.py
-```
+You need [LightCraft](https://github.com/storytold/lightcraft/releases) and [Python 3.10 or newer](https://www.python.org/downloads/).
+
+1. Download this repo: **Code > Download ZIP** on GitHub, then unpack it where it can stay. Or use `git clone`.
+2. **Windows:** double-click `Install.cmd`. **macOS or Linux:** run `python3 install.py` in the folder.
+3. **Windows:** double-click **Preset Wizard** on your desktop. **macOS or Linux:** run the command the installer prints.
+
+Run the installer again after you update or move the folder. If it can't find LightCraft, it says so and what to do.
+
+**Bring your styles along:** on the old PC, click **Save my styles to a file**. On the new one, click **Pick presets** and choose that file. They aren't in this repo because it's public.
+
+## The window
 
 Choose photos, get four finished edits of each, tick the ones you like. Save them as JPEGs or presets, or add them straight to LightCraft as virtual copies. Originals stay as they are.
 
@@ -20,7 +28,7 @@ Under **Style**, choose what the set should follow:
 
 - **Match the photo I edited:** edit one photo in LightCraft, select the set and leave that photo active. The others get the same edit.
 - **Use a preset file:** any `.xmp`, `.lrtemplate` or `.lcpreset`.
-- **Your own styles:** click **Learn my style from my presets** and choose the folder. Presets that look alike become one style, up to eight. This runs on your computer.
+- **Your own styles:** click **Learn from a folder of presets**, or **Pick presets** to choose single files. Presets that look alike become one style, up to eight, named after them. This runs on your computer.
 
 Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. Masks aren't copied, and white balance is copied only from a photo you edited.
 
@@ -28,7 +36,7 @@ Every photo then gets its own exposure, highlights, shadows, whites, blacks and 
 
 ### Icons and LightCraft
 
-On Windows, **Put shortcuts on my desktop** makes two icons, so you need the command only once:
+On Windows the installer puts two icons on your desktop:
 
 - **Preset Wizard** opens the window.
 - **LightCraft with Preset Wizard** starts LightCraft with its control port open (`--control 7980`). The wizard then uses the photos you select there and adds edits to your library. That port has no password: while LightCraft runs this way, any program on your computer can control it. It isn't reachable from the network.
@@ -37,8 +45,10 @@ To start it from LightCraft's right-click menu, set **Settings > External Editin
 
 ## Automatic presets from the command line
 
+The commands below use the Python that the installer set up: `.venv/bin/python`, or `.venv\Scripts\python` on Windows.
+
 ```sh
-python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
+.venv/bin/python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
 ```
 
 For every photo you get four `.xmp` presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. It also finds faces (OpenCV, on your computer) to keep skin natural in orange light and to lift faces out of shadow. It needs no AI and no input. On 4 cores, nine photos took about a minute.
@@ -68,22 +78,27 @@ In LightCraft: **File > Import Profiles & Presets**, then pick the files in `pre
 | Night Cinema | Dense blue shadows against warm lights |
 | Silver Print | Black and white with real blacks |
 
-## Setup
+## If the installer can't find LightCraft
 
-Needs Python 3.10+ and LightCraft's command-line tool, `lightcraft-cli`. LightCraft's packaging puts it in the Windows installer, the Linux package and a separate macOS zip; nightly Windows builds leave it out. Otherwise build it with Rust 1.95+ (about 20 minutes on 4 cores, once):
+The wizard uses `lightcraft-cli`, LightCraft's command-line tool. LightCraft's packaging puts it in the Windows installer, the Linux package and a separate macOS zip. Nightly Windows builds leave it out. If it's in an unusual place, set `LIGHTCRAFT_CLI` to its full path.
+
+You can also build it with Rust 1.95+ (about 20 minutes on 4 cores, once):
 
 ```sh
-pip install -r requirements.txt
 git clone https://github.com/storytold/lightcraft
 cd lightcraft
 cargo build --release -p lightcraft-cli
 ```
 
-Put `target/release/lightcraft-cli` on your PATH or point `LIGHTCRAFT_CLI` at it, then check:
+## Continue the project on another PC
 
-```sh
-python .claude/skills/preset-wizard/scripts/wizard.py doctor
-```
+Clone the repo, run the installer and open the folder in Claude Code. `CLAUDE.md` points it to the project's memory:
+
+| File | What |
+|---|---|
+| `_architecture/ARCHITECTURE.md` | Goals, rules, and why it's built this way |
+| `_architecture/TODO.md`, `items.json` | Where things stand, and the work list |
+| `_architecture/plans/` | The current plan, and decisions with their reasons |
 
 ## How it fits together
 
@@ -95,9 +110,10 @@ python .claude/skills/preset-wizard/scripts/wizard.py doctor
 | `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
 | `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
 | `looks/` | Source recipes of the shipped looks |
+| `install.py`, `Install.cmd` | Setup |
 | `presets/` | Built `.xmp` files. Rebuild with `wizard.py build looks/*.json` |
 
-Tests: `python -m unittest discover tests`. With LightCraft available they also check that it reads back every control the wizard can write.
+Tests: `.venv/bin/python -m unittest discover tests`. With LightCraft available they also check that it reads back every control the wizard can write.
 
 ## Limits
 
