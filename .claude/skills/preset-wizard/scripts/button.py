@@ -85,25 +85,29 @@ class Button:
         """opened: when LightCraft was started from here, 0 if it wasn't."""
         self.opened = opened; self.tk, self.editor, self.mail = tk, Editor(), queue.Queue()
         self.state, self.count, self.busy, self.linked, self.alive = WAIT, 0, False, False, True
+        if os.name == "nt":
+            import ctypes
+            try: ctypes.windll.shcore.SetProcessDpiAwareness(1)  # sharp text on scaled screens
+            except OSError: pass
         r = self.root = tk.Tk(); r.title("Preset Wizard"); r.configure(bg=self.BACK, padx=10, pady=10); r.resizable(False, False); r.attributes("-topmost", True)
         if os.name == "nt": r.attributes("-toolwindow", True)
         font = "Segoe UI" if os.name == "nt" else "TkDefaultFont"
         self.main = tk.Button(r, command=self.click, font=(font, 12, "bold"), width=20, pady=6, relief="flat", bd=0, bg=self.ACCENT, fg="#1a1a1a", activebackground="#ffd07a", disabledforeground="#8a8a8a", highlightthickness=2, highlightbackground=self.BACK, highlightcolor=self.TEXT)
         self.main.pack(fill="x")
-        self.line = tk.Label(r, font=(font, 9), fg=self.SOFT, bg=self.BACK, wraplength=210, justify="left", anchor="w"); self.line.pack(fill="x", pady=(8, 0))
+        self.line = tk.Label(r, font=(font, 9), fg=self.SOFT, bg=self.BACK, wraplength=self.root.winfo_fpixels("158p"), justify="left", anchor="w"); self.line.pack(fill="x", pady=(8, 0))
         self.more = tk.Button(r, text="Choose from four looks", command=self.window, font=(font, 9, "underline"), relief="flat", bd=0, fg=self.TEXT, bg=self.BACK, activebackground=self.BACK, activeforeground=self.ACCENT, disabledforeground="#8a8a8a", cursor="hand2", anchor="w", padx=0, highlightthickness=1, highlightbackground=self.BACK, highlightcolor=self.TEXT)
         self.more.pack(anchor="w", pady=(4, 0))
         r.protocol("WM_DELETE_WINDOW", self.close); r.update_idletasks(); self.place()
         self.said = said; self.draw(); threading.Thread(target=self.watch, daemon=True).start(); r.after(100, self.tick)
 
     def place(self):
-        r = self.root; W, H = r.winfo_screenwidth(), r.winfo_screenheight(); x, y = W - 290, H - 260
+        r = self.root; W, H = r.winfo_screenwidth(), r.winfo_screenheight(); wide, high = r.winfo_reqwidth(), r.winfo_reqheight(); x, y = W - wide - 60, H - high - 120
         try: x, y = (int(v) for v in json.loads(PLACE.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError): pass
         if os.name != "nt": x, y = max(0, min(W - 100, x)), max(0, min(H - 100, y))
         else:  # a second screen may be gone since
             import ctypes; m = ctypes.windll.user32.GetSystemMetrics; left, top = m(76), m(77)
-            x, y = max(left, min(left + m(78) - 240, x)), max(top, min(top + m(79) - 140, y))
+            x, y = max(left, min(left + m(78) - wide, x)), max(top, min(top + m(79) - high - 40, y))
         r.geometry(f"+{x}+{y}")
 
     def watch(self):
