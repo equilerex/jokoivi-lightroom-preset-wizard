@@ -61,6 +61,17 @@ class LightCraft(unittest.TestCase):
         w.lc_run(self.photo, ("preset.import", {"paths": [str(p)]}), ("preset.apply", {"id": pid}), ("app.export", {"path": str(out)}))
         a = np.asarray(Image.open(out).convert("L"), float); self.assertLess(a[:, 260:340].mean(), a[:, :100].mean() - 20)
 
+    def test_a_photo_kept_open_renders_the_same(self):
+        r = recipe({"type": "linear", "from": [0, 0], "to": [1, 0]}); img = [self.d / f"{n}.jpg" for n in "abc"]
+        w.render_recipe(self.photo, img[0], r, self.d, 1.5)
+        with w.opened(self.photo):
+            self.assertIsNotNone(w._open.s)
+            w.render_recipe(self.photo, img[1], recipe({"type": "radial", "center": [.5, .5], "radius": [.3, .3]}) | {"settings": {"light.exposure": 2}}, self.d, 1.5)
+            w.render_recipe(self.photo, img[2], r, self.d, 1.5)
+            with self.assertRaises(RuntimeError): w.lc_run(self.photo, ("no.such", {}))
+            w._open.s.p.kill(); w._open.s.p.wait(); self.assertIn("develop.get", w.lc_run(self.photo, ("develop.get", {})))  # it carries on by itself
+        self.assertNotEqual(img[0].read_bytes(), img[1].read_bytes()); self.assertEqual(img[0].read_bytes(), img[2].read_bytes())
+
     def test_a_brightness_range_means_the_same_both_ways(self):
         for rng in ([.2, .3, .8, .95], [.5, .7, 1, 1]):
             r = recipe({"type": "luminance", "range": rng})

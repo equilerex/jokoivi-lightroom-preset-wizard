@@ -14,7 +14,7 @@
 Needs Python 3.10+, Pillow, numpy, OpenCV (faces), onnxruntime (subject and sky) and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
 Renders always go through the generated .xmp, so what you see is what the file does.
 """
-import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile, uuid
+import argparse, concurrent.futures as cf, contextlib, functools, json, os, re, shutil, subprocess, sys, tempfile, threading, uuid
 from pathlib import Path
 from xml.sax.saxutils import quoteattr, escape
 
@@ -234,13 +234,78 @@ def cli():
     return p
 
 
+class Session:
+    """One LightCraft process that keeps a photo open. Decoding a raw takes seconds, so an edit with twenty renders shouldn't do it twenty times."""
+    def __init__(self, photo):
+        self.n = 0; self.photo = Path(photo).resolve()
+        self.p = subprocess.Popen([cli(), "mcp", "--headless", str(self.photo)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            self.ask("initialize", {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "preset-wizard", "version": "1"}})
+            self.start = self.command("develop.get", {}); self.command("develop.reset", {}); self.plain = self.command("develop.get", {}) == self.start
+        except BaseException: self.close(); raise
+
+    def ask(self, method, params):
+        self.n += 1; self.p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": self.n, "method": method, "params": params}) + "\n"); self.p.stdin.flush()
+        while True:
+            line = self.p.stdout.readline()
+            if not line: raise OSError("LightCraft closed")
+            r = json.loads(line)
+            if r.get("id") == self.n: return r
+
+    def command(self, name, params):
+        r = self.ask("tools/call", {"name": "command_run", "arguments": {"id": name, "params": params}}); res = r.get("result", {}); text = "".join(c.get("text", "") for c in res.get("content", []))
+        if "error" in r or res.get("isError"): raise RuntimeError(f"{self.photo}: {name}: {text or r.get('error')}")
+        if "structuredContent" in res: return res["structuredContent"]
+        try: return json.loads(text)
+        except ValueError: return None
+
+    def rows(self, cmds):
+        self.command("develop.reset", {})
+        if not self.plain: self.command("develop.merge", {"settings": self.start})
+        return [(name, self.command(name, params)) for name, params in cmds]
+
+    def close(self):
+        with contextlib.suppress(OSError): self.p.stdin.close()
+        try: self.p.wait(10)
+        except subprocess.TimeoutExpired: self.p.kill(); self.p.wait()
+        self.p.stdout.close()
+
+
+_open = threading.local()
+
+
+@contextlib.contextmanager
+def opened(photo):
+    """Keep a photo open in LightCraft for this thread, for as long as the block runs."""
+    before = getattr(_open, "s", None)
+    try: s = Session(photo)
+    except (OSError, ValueError, RuntimeError): s = None  # then every call starts LightCraft on its own
+    _open.s = s
+    try: yield
+    finally:
+        _open.s = before
+        if s: s.close()
+
+
+def held(f):
+    """The function's first argument is a photo to keep open while it runs."""
+    @functools.wraps(f)
+    def g(photo, *a, **k):
+        with opened(photo): return f(photo, *a, **k)
+    return g
+
+
 def lc_run(photo, *cmds):
-    """Run LightCraft commands on one freshly imported photo; returns each command's result, the last one's when a command repeats."""
+    """Run LightCraft commands on one photo as it was imported; returns each command's result, the last one's when a command repeats."""
     return dict(lc_rows(photo, *cmds))
 
 
 def lc_rows(photo, *cmds):
     """The same, as a list of (command, result)."""
+    s = getattr(_open, "s", None)
+    if s and s.photo == Path(photo).resolve():
+        try: return s.rows(cmds)
+        except (OSError, ValueError): _open.s = None; s.close()  # it stopped: start over below
     args = [cli(), "run", "--import", str(Path(photo).resolve())]
     for name, params in cmds:
         args += [name, json.dumps(params)]
@@ -520,6 +585,7 @@ def covers(a, box):
     return p.size > 0 and float((p > 0.5).mean()) > 0.7
 
 
+@held
 def auto_photo(photo, out, count, size, looks_dir):
     import balance
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)

@@ -231,6 +231,7 @@ def match_set(items, style, out, hero=None, done=lambda i, result, error: None, 
         if bw: r["bw"] = True
         if style.get("wb") and is_raw(p) == is_raw(lead): r["wb"] = style["wb"]  # same light, same kind of file
         return r
+    @w.held
     def look(p):
         d = out / "renders" / f"{allp.index(p)}"; base = w.baseline(p, d, size); lit = w.lit_pixels(base); boxes = w.find_faces(base) or []
         return {"dir": d, "base": base, "lit": lit, "boxes": boxes, "before": w.measure(base), "aspect": w.aspect_of(base)}
@@ -247,16 +248,21 @@ def match_set(items, style, out, hero=None, done=lambda i, result, error: None, 
                 fail(p, e)
         ok = [p for p in dict.fromkeys(paths) if p in info]
         if not ok or stop(): return
-        base = dict(style["settings"])
-        if not lead:  # the most typical photo leads, corrected on its own first
+        base = dict(style["settings"]); first = not lead
+        if first:  # the most typical photo leads, corrected on its own first
             f = np.array([[info[p]["before"]["lit"], info[p]["before"]["L"]["p10"], info[p]["before"]["L"]["p90"]] for p in ok]); mid = np.median(f, axis=0)
-            lead = ok[int(np.abs(f - mid).sum(1).argmin())]; i = info[lead]; target = w.target_lit(i["before"])
-            def sh(s): img, _ = shoot(lead, base | s); return w.measure(img, i["lit"])
-            s, _ = w.fit(sh, i["before"], {"light.exposure": base.get("light.exposure", 0), "light.highlights": base.get("light.highlights", 0)}, target, 4, None, bw)
-            base |= s
-        i = info[lead]; img, _ = shoot(lead, base, "reference"); goal = tones(img, i["lit"], i["boxes"]); goal0 = tones(img, i["lit"], []); clip = w.measure(img)["channel_clip%"]
-        # how strongly each slider acts, measured once on the reference
-        jac = effects(lead, recipe(lead, base), i["dir"], i["aspect"], size, i["lit"], {True: goal, False: goal0}, i["boxes"])
+            lead = ok[int(np.abs(f - mid).sum(1).argmin())]
+        i = info[lead]
+        with w.opened(lead):
+            if first:
+                target = w.target_lit(i["before"])
+                def sh(s): img, _ = shoot(lead, base | s); return w.measure(img, i["lit"])
+                s, _ = w.fit(sh, i["before"], {"light.exposure": base.get("light.exposure", 0), "light.highlights": base.get("light.highlights", 0)}, target, 4, None, bw)
+                base |= s
+            img, _ = shoot(lead, base, "reference"); goal = tones(img, i["lit"], i["boxes"]); goal0 = tones(img, i["lit"], []); clip = w.measure(img)["channel_clip%"]
+            # how strongly each slider acts, measured once on the reference
+            jac = effects(lead, recipe(lead, base), i["dir"], i["aspect"], size, i["lit"], {True: goal, False: goal0}, i["boxes"])
+        @w.held
         def one(p):
             if stop(): return None
             i = info[p]; faces = bool(i["boxes"] and info[lead]["boxes"]); boxes = i["boxes"] if faces else []; g = (goal if faces else goal0).copy()

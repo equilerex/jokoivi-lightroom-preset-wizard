@@ -12,6 +12,7 @@ The engine (`wizard.py`), the basics (`balance.py`), subject and sky (`masks.py`
 - One solver serves two jobs with different weights: in a set only the key brightness must match, while a photo on its own is pulled toward healthy ranges for every tone.
 - Goals are ranges, not targets. A photo already inside them is left alone.
 - Subject and sky selections travel as a "Describe" mask that is already filled in. `.xmp` can't hold one, so those presets are `.lcpreset`.
+- Each photo stays open in one LightCraft process while it is edited (`opened`, through `lightcraft-cli mcp --headless`). Decoding a 49 MB raw takes about 5 seconds, and starting fresh for each render made one photo take over two minutes.
 - Adding to LightCraft imports a preset, applies it to a virtual copy and deletes it again. It is deleted only if the wizard imported it, since the person may own an identical one.
 
 ## Gotchas
