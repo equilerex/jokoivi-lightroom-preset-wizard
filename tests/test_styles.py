@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / ".claude/skills/preset-wizard/scripts"))
 import numpy as np
-import styles as s
+import balance, styles as s
 import wizard as w
 
 
@@ -23,8 +23,8 @@ class Numbers(unittest.TestCase):
         self.assertEqual(sorted(map(sorted, g)), [[0, 1], [2], [3]])
 
     def test_a_dark_photo_is_lifted_mostly_by_exposure(self):
-        J = np.zeros((6, 6)); J[:, 0] = [12, 6, 9, 11, 8, 0]; J[1, 4] = J[2, 2] = J[3, 1] = J[4, 3] = J[5, 5] = .2
-        m = s.solve(J, np.array([12., 6, 9, 11, 8, 0]), np.zeros(6))
+        J = np.zeros((6, 7)); J[:, 0] = [12, 6, 9, 11, 8, 0]; J[1, 4] = J[2, 2] = J[3, 1] = J[4, 3] = J[5, 5] = .2
+        m = balance.solve(J, np.array([12., 6, 9, 11, 8, 0]), np.zeros(7))
         self.assertAlmostEqual(m[0], 1, 1); self.assertLess(abs(m[1:]).max(), 5)
 
     def test_names_come_from_the_presets(self):

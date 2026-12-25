@@ -57,12 +57,16 @@ class LightCraft(unittest.TestCase):
         self.addCleanup(lc.server_close); self.addCleanup(lc.shutdown)
         old, a.LINK_PORT = a.LINK_PORT, lc.server_address[1]; self.addCleanup(setattr, a, "LINK_PORT", old)
         self.assertEqual(a.selection(), [{"path": "/p/x.jpg", "id": 7}])  # a copy of the same file and a demo photo add nothing
-        with a.Link() as link: self.assertEqual(a.add_copy(link, {"path": "/p/x.jpg"}, {"look": "Soft Film", "preset": "s.xmp"}), 8)
+        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup); f = Path(t.name) / "r.json"
+        f.write_text(json.dumps({"name": "T", "kind": "photo", "settings": {"light.contrast": 5}, "masks": [{"shapes": [{"type": "subject", "seg": {"side": 1, "data": "AA"}}], "adjust": {"exposure": .2}}]}))
+        with a.Link() as link: self.assertEqual(a.add_copy(link, {"path": "/p/x.jpg"}, {"look": "Soft Film", "preset": "s.lcpreset", "recipe": str(f), "aspect": 1.5}), 8)
         calls = dict(lc.calls)
         self.assertEqual(calls["photo.virtualCopy"], {"ids": [7], "name": "Soft Film"})
         for c in ("develop.reset", "preset.apply", "library.select"): self.assertEqual(calls[c]["ids"], [8], c)
-        self.assertEqual(calls["develop.merge"]["settings"], {"crop": {"rect": [0, 0, 1, .5]}})
-        self.assertEqual(calls["preset.delete"], {"id": "user.xmp.1"})
+        crop, light = [p["settings"] for c, p in lc.calls if c == "develop.merge"]
+        self.assertEqual(crop, {"crop": {"rect": [0, 0, 1, .5]}})
+        self.assertEqual(light["masks"][0]["components"][0]["shape"], {"kind": "prompt", "text": "subject", "seg": {"side": 1, "data": "AA"}})
+        self.assertEqual(calls["preset.delete"]["id"], calls["preset.apply"]["id"])
 
     def test_not_running(self):
         old, a.LINK_PORT = a.LINK_PORT, 9; self.addCleanup(setattr, a, "LINK_PORT", old)

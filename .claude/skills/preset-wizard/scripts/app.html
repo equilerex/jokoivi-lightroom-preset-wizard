@@ -170,9 +170,9 @@ function card(r, v, k) {
   box.onchange = () => { box.checked ? picked.add(key) : picked.delete(key); draw() }
   const cap = el('span', { className: 'cap' }, box, v.look)
   if (v.warnings.length) cap.append(el('span', { className: 'bad', textContent: v.warnings.some(x => x.startsWith('brightness')) ? 'brightness differs from the set' : 'check highlights and colour' }))
-  return el('label', { className: 'card' }, pic, cap, ...(v.basics ? [el('div', { className: 'how', textContent: v.reference ? 'Reference for the set' : how(v.basics) })] : []), zoom)
+  return el('label', { className: 'card' }, pic, cap, ...(v.basics ? [el('div', { className: 'how', textContent: v.reference ? 'Reference for the set' : how(v.basics) + (v.light?.length ? `. Masks: ${v.light.join(', ')}` : '') })] : []), zoom)
 }
-const how = b => Object.entries(b).map(([k, x]) => `${k.split('.')[1][0].toUpperCase()}${k.split('.')[1].slice(1)} ${x > 0 ? '+' : '−'}${Math.abs(x)}`).join(', ') || 'No changes needed'
+const how = b => Object.entries(b).filter(([k, x]) => Math.abs(x) >= (k === 'light.exposure' ? 0.05 : 2)).map(([k, x]) => `${k.split('.')[1][0].toUpperCase()}${k.split('.')[1].slice(1)} ${x > 0 ? '+' : '−'}${Math.abs(x)}`).join(', ') || 'No changes needed'
 
 function drawStyles() {
   const h = state.hero, l = state.link || {}, list = [

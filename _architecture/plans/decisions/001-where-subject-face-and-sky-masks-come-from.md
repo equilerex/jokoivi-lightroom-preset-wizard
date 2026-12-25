@@ -18,7 +18,7 @@ Checked in the 0.23 source and on 12 photos without the model: "Subject" becomes
 
 ## Decision
 
-Option 3. Faces always use the small face finder that ships with the wizard, which needs no download. The wizard's own selections are handed to LightCraft as a "Describe" mask with the result already filled in, so they show without the model and can be recalculated where it exists.
+Option 3, simplified: the wizard always makes the selection itself, and LightCraft can recalculate it where its model is installed. Faces always use the small face finder that ships with the wizard, which needs no download. The wizard's own selections are handed to LightCraft as a "Describe" mask with the result already filled in, so they show without the model and can be recalculated where it exists.
 
 ## Why not the alternatives
 
@@ -26,4 +26,6 @@ Option 1 damages photos on every PC without the model. Option 2 ignores the bett
 
 ## Next step
 
-Choose the small detection model for subject and sky, and test option 3 on a PC that has SAM 3. Handing over a filled-in "Describe" mask is read from the source and not yet tried.
+The handover works: tried with LightCraft 0.23, with clean edges, also through a saved `.lcpreset`. The models are U2-Net-p for the subject and DeepLab MobileNetV2 for the sky, 14 MB together (`scripts/models/README.md`).
+
+Still open: recalculating such a mask on a PC that has SAM 3.

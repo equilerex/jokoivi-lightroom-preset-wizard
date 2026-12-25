@@ -22,6 +22,13 @@ Run the installer again after you update or move the folder. If it can't find Li
 
 Choose photos, get four finished edits of each, tick the ones you like. Save them as JPEGs or presets, or add them straight to LightCraft as virtual copies. Originals stay as they are.
 
+Each edit starts with an automatic correction for that photo:
+
+- **Basics:** exposure, contrast, highlights, shadows, whites, blacks and vibrance. Haze is cleared first.
+- **Light:** separate masks for sky, subject, background and faces, each added only when the photo needs it. The card names the ones it used.
+
+In LightCraft the sky, subject and background masks show up as "Describe" masks, and you can adjust them like any other.
+
 ### One style for a whole set
 
 Under **Style**, choose what the set should follow:
@@ -30,7 +37,7 @@ Under **Style**, choose what the set should follow:
 - **Use a preset file:** any `.xmp`, `.lrtemplate` or `.lcpreset`.
 - **Your own styles:** click **Learn from a folder of presets**, or **Pick presets** to choose single files. Presets that look alike become one style, up to eight, named after them. This runs on your computer.
 
-Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. Masks aren't copied, and white balance is copied only from a photo you edited.
+Every photo then gets its own exposure, highlights, shadows, whites, blacks and vibrance, so the set matches the reference photo. Without a photo you edited, the most typical photo of the set is corrected first and used as the reference. The light on sky, subject and background is set per photo, unless you edited the reference yourself: then its look is all that carries over. Masks aren't copied, and white balance is copied only from a photo you edited.
 
 **Copy a request for Claude** puts a text on your clipboard that asks Claude to name and refine the styles. The wizard itself sends nothing.
 
@@ -51,7 +58,9 @@ The commands below use the Python that the installer set up: `.venv/bin/python`,
 .venv/bin/python .claude/skills/preset-wizard/scripts/wizard.py auto ~/Photos/trip -o auto/trip
 ```
 
-For every photo you get four `.xmp` presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. It also finds faces (OpenCV, on your computer) to keep skin natural in orange light and to lift faces out of shadow. It needs no AI and no input. On 4 cores, nine photos took about a minute.
+For every photo you get four presets in different styles, corrected for that photo, plus a contact sheet to choose from. It renders with LightCraft, measures, and corrects itself. Small models on your computer find faces, subject and sky. Nothing is sent anywhere. On 4 cores, a photo took about 7 seconds.
+
+A preset is an `.xmp` file. When it holds a subject, sky or background mask it's an `.lcpreset`, which only LightCraft reads: `.xmp` can't store a finished selection. That mask was drawn for its own photo, so don't use such a preset on another one.
 
 `--variants 1` to `6` sets how many styles each photo gets. Add a recipe to `looks/` to change a style everywhere.
 
@@ -109,6 +118,7 @@ Clone the repo, run the installer and open the folder in Claude Code. `CLAUDE.md
 | `.claude/skills/preset-wizard/scripts/wizard.py` | Recipe to `.xmp`, renders, contact sheets, measurements |
 | `.claude/skills/preset-wizard/scripts/app.py`, `app.html` | The window |
 | `.claude/skills/preset-wizard/scripts/styles.py` | Learns styles from presets, matches a set |
+| `.claude/skills/preset-wizard/scripts/balance.py`, `masks.py` | Corrects the basics; finds and lights subject and sky |
 | `looks/` | Source recipes of the shipped looks |
 | `install.py`, `Install.cmd` | Setup |
 | `presets/` | Built `.xmp` files. Rebuild with `wizard.py build looks/*.json` |
@@ -119,6 +129,6 @@ Tests: `.venv/bin/python -m unittest discover tests`. With LightCraft available 
 
 - Tested with LightCraft 0.23 and 0.24, which are alpha. Versions render slightly differently: on JPEGs, 0.24 applies warmth more strongly. Automatic edits are measured with the version you have installed.
 - The presets haven't been tested in Adobe Lightroom. Expect the same direction, not the same pixels.
-- LightCraft's sky and subject masks are heuristics and sometimes miss.
+- The subject and sky finders are small and sometimes miss. They leave the mask out when unsure. A silhouette or a white studio wall is kept as it is.
 
 Sample photos: pagoda and dahlia from scikit-learn's sample images (CC BY 2.0, [danielbuechele](https://www.flickr.com/photos/danielbuechele/6061409035/) and [vultilion](https://www.flickr.com/photos/vultilion/6056698931/)); coffee and rocket from scikit-image's sample data. All shown with edits.

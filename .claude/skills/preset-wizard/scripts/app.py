@@ -9,7 +9,7 @@
 A local page on 127.0.0.1, usable only with the token in its address. With LightCraft started as
 `lightcraft --control 7980` it reads the selection and adds results as virtual copies; originals and their edits stay as they are.
 """
-import concurrent.futures as cf, hmac, json, os, secrets, shutil, socket, subprocess, sys, threading, time, traceback, webbrowser
+import concurrent.futures as cf, hmac, json, os, secrets, shutil, socket, subprocess, sys, tempfile, threading, time, traceback, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -108,10 +108,13 @@ def add_copy(lc, item, variant):
     if lc.run("photo.inspect", id=copy).get("edited"):  # the previews start from the unedited photo; only the crop is kept
         lc.run("develop.reset", ids=[copy])
         if crop: lc.run("develop.merge", settings={"crop": crop}, label="Keep crop")
-    rep = lc.run("preset.import", paths=[variant["preset"]])
-    pid = rep["imported"][0]["id"] if rep.get("imported") else "user.xmp." + w.to_xmp(json.loads(Path(variant["recipe"]).read_text(encoding="utf-8")), variant["aspect"])[1].lower()
-    lc.run("preset.apply", id=pid, ids=[copy])
-    if rep.get("imported"): lc.run("preset.delete", id=pid)  # not when it was the person's own already
+    r = json.loads(Path(variant["recipe"]).read_text(encoding="utf-8")); own = False
+    with tempfile.TemporaryDirectory() as t:
+        for command, params in w.preset_cmds(r, t, variant["aspect"]):
+            if command == "preset.apply": params = params | {"ids": [copy]}
+            rep = lc.run(command, **params)
+            if command == "preset.import": own = not rep.get("imported")  # it was the person's own already
+            if command == "preset.apply" and not own: lc.run("preset.delete", id=params["id"])
     return copy
 
 
@@ -144,7 +147,7 @@ class App:
 
     @staticmethod
     def public(r):
-        return {"n": r["n"], "name": Path(r["path"]).name, "faces": r["faces"], "variants": [{"look": v["look"], "warnings": v["warnings"], "basics": v.get("basics"), "reference": v.get("reference", False)} for v in r["variants"]]}
+        return {"n": r["n"], "name": Path(r["path"]).name, "faces": r["faces"], "variants": [{"look": v["look"], "warnings": v["warnings"], "basics": v.get("basics"), "light": v.get("light", []), "reference": v.get("reference", False)} for v in r["variants"]]}
 
     def start(self, items, style=None, hero=None, note=""):
         with self.lock:
@@ -173,7 +176,6 @@ class App:
         if key == "file":
             f = ask("preset")
             if not f: return False, None, ""
-            import tempfile
             with tempfile.TemporaryDirectory() as t: ps, _ = st.read_presets(f[:1], t)
             if not ps: raise Sorry("LightCraft couldn't read an edit from that preset.")
             p = ps[0]; return {"name": p["name"], "settings": {k: v for k, v in p["settings"].items() if k != "light.exposure"}, "bw": p["bw"]}, None, "The preset's masks weren't copied." if "masks" in p["lost"] else ""
@@ -278,8 +280,8 @@ class App:
     def do_jpegs(self, a):
         SAVE_DIR.mkdir(parents=True, exist_ok=True); picks = self.picked(a["keys"])
         def one(p):
-            item, v = p; r = json.loads(Path(v["recipe"]).read_text(encoding="utf-8")); xmp, uid = w.write_xmp(r, Path(v["render"]).parent, v["aspect"])
-            w.render(item["path"], free(SAVE_DIR / f"{Path(item['path']).stem} - {v['look']}.jpg"), xmp, uid)
+            item, v = p; r = json.loads(Path(v["recipe"]).read_text(encoding="utf-8"))
+            w.render_recipe(item["path"], free(SAVE_DIR / f"{Path(item['path']).stem} - {v['look']}.jpg"), r, Path(v["render"]).parent, v["aspect"])
         for p in picks: one(p)
         return f"Saved {count(len(picks), 'full-size JPEG', 'full-size JPEGs')} in {SAVE_DIR}"
 

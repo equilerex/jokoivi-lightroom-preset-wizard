@@ -11,12 +11,14 @@
 
 --auto runs LightCraft's Auto before the preset, as pressing Shift+A in the app would.
 
-Needs Python 3.10+, Pillow, numpy, OpenCV (for `auto` to find faces) and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
+Needs Python 3.10+, Pillow, numpy, OpenCV (faces), onnxruntime (subject and sky) and lightcraft-cli (PATH or $LIGHTCRAFT_CLI).
 Renders always go through the generated .xmp, so what you see is what the file does.
 """
 import argparse, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile, uuid
 from pathlib import Path
 from xml.sax.saxutils import quoteattr, escape
+
+import masks
 
 BANDS = ["Red", "Orange", "Yellow", "Green", "Aqua", "Blue", "Purple", "Magenta"]
 RAW_EXT = {".dng", ".cr2", ".cr3", ".crw", ".nef", ".nrw", ".arw", ".raf", ".rw2", ".orf", ".pef", ".srw", ".x3f", ".rwl"}
@@ -132,6 +134,8 @@ def check_recipe(r, where="recipe"):
     for m in r.get("masks", []):
         if not m.get("shapes") or not m.get("adjust"):
             raise RecipeError(f"{where}: every mask needs \"shapes\" and \"adjust\"")
+        for sh in m["shapes"]:
+            if sh.get("type") not in ("subject", "background", "sky", "linear", "radial", "luminance"): raise RecipeError(f"{where}: unknown mask shape {sh.get('type')!r}")
         for k, v in m["adjust"].items():
             if k not in LOCAL:
                 raise RecipeError(f"{where}: unknown mask adjustment {k!r} (known: {', '.join(LOCAL)})")
@@ -166,7 +170,7 @@ def shape_xml(sh, aspect):
         return (f"<rdf:li><rdf:Description {attrs}><crs:CorrectionRangeMask crs:Version=\"3\" crs:Type=\"2\" "
                 f"crs:Invert=\"false\" crs:LumRange=\"{lo}\"/></rdf:Description></rdf:li>")
     else:
-        raise RecipeError(f"unknown mask shape {kind!r}")
+        raise RecipeError(f"a {kind!r} mask can't be stored in an .xmp preset")
     return "<rdf:li " + " ".join(f"crs:{k}={quoteattr(str(v))}" for k, v in a.items()) + "/>"
 
 
@@ -197,7 +201,7 @@ def to_xmp(r, aspect=1.5):
         for c, crs in CURVES.items():  # always all four: a partial set is ignored
             pts = s.get(c, [[0, 0], [255, 255]])
             body.append(f"<crs:{crs}><rdf:Seq>" + "".join(f"<rdf:li>{round(x)}, {round(y)}</rdf:li>" for x, y in pts) + f"</rdf:Seq></crs:{crs}>")
-    if r.get("masks"):
+    if r.get("masks") and not masks.found(r):  # finished selections only fit in LightCraft's own format
         out = []
         for i, m in enumerate(r["masks"]):
             adj = {"What": "Correction", "CorrectionAmount": 1, "CorrectionActive": "true", "CorrectionName": m.get("name", f"Mask {i + 1}")}
@@ -248,22 +252,50 @@ def lc_rows(photo, *cmds):
     return [(r["command"], r["result"]) for r in rows]
 
 
-def render(photo, out, xmp=None, uid=None, auto=False, size=None):
+def preset_cmds(r, folder, aspect):
+    """The LightCraft commands that put a recipe on the active photo."""
+    cmds = []
+    if r.get("settings") or r.get("bw") or "wb" in r or (r.get("masks") and not masks.found(r)):  # LightCraft refuses an empty preset
+        xmp, uid = write_xmp(r, folder, aspect)
+        cmds = [("preset.import", {"paths": [str(xmp.resolve())]}), ("preset.apply", {"id": f"user.xmp.{uid.lower()}"})]
+    if masks.found(r): cmds.append(("develop.merge", {"settings": {"masks": masks.for_lightcraft(r, aspect)}}))
+    return cmds
+
+
+def render_recipe(photo, out, r, folder, aspect, size=None, auto=False):
+    """Render a recipe whose subject and sky masks have been filled in."""
+    check_recipe(r, r["name"])
+    render(photo, out, auto=auto, size=size, cmds=preset_cmds(r, folder, aspect))
+
+
+GROUPS = ["treatment", "whiteBalance", "light", "toneCurve", "color", "colorMixer", "colorGrading", "effects", "vignette", "grain", "detail", "calibration", "masks"]
+
+
+def save_preset(photo, r, folder, aspect):
+    """The preset to keep: .xmp, or LightCraft's own .lcpreset when it holds selections made for this photo."""
+    if not masks.found(r): return write_xmp(r, folder, aspect)[0]
+    p = (Path(folder) / f"{slug(r['name'])}.lcpreset").resolve(); p.unlink(missing_ok=True)
+    lc_run(photo, *preset_cmds(r, folder, aspect), ("preset.create", {"name": r["name"], "group": r.get("group", "Preset Wizard"), "groups": GROUPS}), ("preset.export", {"path": str(p)}))
+    f = json.loads(p.read_text(encoding="utf-8")); f["presets"] = [x for x in f["presets"] if x["name"] == r["name"] and x["group"] == r.get("group", "Preset Wizard")][-1:]
+    f["presets"][0]["id"] = "user.wizard." + to_xmp(r, aspect)[1].lower()
+    p.write_text(json.dumps(f), encoding="utf-8"); (Path(folder) / f"{slug(r['name'])}.xmp").unlink(missing_ok=True)
+    return p
+
+
+def render(photo, out, xmp=None, uid=None, auto=False, size=None, cmds=()):
     """Render through LightCraft. Raises if any part of the preset was not understood."""
     out = Path(out).resolve()
-    cmds = []
-    if auto:
-        cmds.append(("develop.auto", {}))
+    cmds = ([("develop.auto", {})] if auto else []) + list(cmds)
     if xmp:
         cmds += [("preset.import", {"paths": [str(Path(xmp).resolve())]}), ("preset.apply", {"id": f"user.xmp.{uid.lower()}"})]
     out.unlink(missing_ok=True)  # an export never overwrites; it would pick another name
     cmds.append(("app.export", {"path": str(out), "quality": 92} | ({"longEdge": size} if size else {})))
     res = lc_run(photo, *cmds)
-    if xmp:
+    if "preset.import" in res:
         rep = res["preset.import"]
         lost = [u for row in rep.get("imported", []) for u in row.get("unmapped", [])]
         if lost or rep.get("failed"):
-            raise RuntimeError(f"{xmp}: LightCraft did not take {lost or rep['failed']}")
+            raise RuntimeError(f"{xmp or photo}: LightCraft did not take {lost or rep['failed']}")
     if not out.exists():
         raise RuntimeError(f"{photo}: LightCraft wrote no {out}")
     return res
@@ -442,7 +474,7 @@ def people_step(s, m, goals, bw=False):
     return new, off
 
 
-def apply_people(r, s, faces, goals, wb):
+def apply_people(r, s, faces, goals, wb, inside=False):
     """Turn the skin.* and face.* values in s into recipe settings, white balance and a face mask."""
     r = r | {"settings": r["settings"] | {k: v for k, v in s.items() if v and not k.startswith(("skin.", "face."))}}
     if s.get("skin.sat") and not r.get("bw"):
@@ -453,7 +485,8 @@ def apply_people(r, s, faces, goals, wb):
     if s.get("face.exposure"):
         shapes = [{"type": "radial", "center": [round(x + w / 2, 4), round(y + h * .48, 4)], "radius": [round(w * .9, 4), round(h * .8, 4)], "feather": 80}
                   for x, y, w, h in (faces[i] for i in goals["up"])]
-        r["masks"] = [{"name": "Faces", "shapes": shapes, "adjust": {"exposure": s["face.exposure"]}}]
+        if inside: shapes.append({"type": "subject", "op": "intersect"})  # no glow on the wall behind
+        r["masks"] = r.get("masks", []) + [{"name": "Faces", "shapes": shapes, "adjust": {"exposure": s["face.exposure"]}}]
     return r
 
 
@@ -481,43 +514,66 @@ def fit(shoot, before, start, target, rounds=4, goals=None, bw=False):
     return best[1], best[2]
 
 
+def covers(a, box):
+    """Whether a selection holds most of a face."""
+    n = a.shape[0]; x, y, w_, h = box; p = a[int(max(0, y + h * .2) * n):int(min(1, y + h * .8) * n) + 1, int(max(0, x + w_ * .2) * n):int(min(1, x + w_ * .8) * n) + 1]
+    return p.size > 0 and float((p > 0.5).mean()) > 0.7
+
+
 def auto_photo(photo, out, count, size, looks_dir):
+    import balance
     stem = Path(photo).stem; work = out / "renders" / slug(Path(photo).name); work.mkdir(parents=True, exist_ok=True)
     base = baseline(photo, work, size); before, aspect = measure(base), aspect_of(base); lit = lit_pixels(base)
-    target = target_lit(before)
+    target = target_lit(before); cut = masks.find(base)
     boxes = find_faces(base) or []; faces = skin(base, boxes)
     if faces and target > before["lit"]: target = min(target, before["lit"] + max(0, FACE_MAX - faces[0]["L"]))
-    goals = people_goals(faces, before, target)
+    white = masks.studio(oklab(base)[1][..., 0] * 100, cut)
+    if white and target < before["lit"] and not (faces and faces[0]["L"] > 90): target = before["lit"]  # a white wall is meant to be white
     wb = lc_run(photo, ("develop.wb", {"mode": "asShot"}))["develop.wb"] if boxes and Path(photo).suffix.lower() in RAW_EXT else None
 
-    def shooter(recipe, img):
+    def shooter(recipe, img, extra=()):
         def shoot(s):
-            r = apply_people(recipe, s, boxes, goals, wb)
-            check_recipe(r, r["name"])
-            shoot.recipe = r
-            xmp, uid = write_xmp(r, work, aspect) if r["settings"] or "wb" in r or "masks" in r else (None, None)  # LightCraft refuses an empty preset
-            render(photo, img, xmp, uid, size=size)
+            r = masks.fill(apply_people(recipe | ({"masks": list(extra)} if extra else {}), s, boxes, goals, wb, inside), cut)
+            render_recipe(photo, img, r, work, aspect, size); shoot.recipe = r
             return measure(img, lit) | {"faces": skin(img, boxes)}
         return shoot
 
-    start = {"light.shadows": 12 if before["L"]["p10"] < 15 else 0}
-    corr, _ = fit(shooter({"name": f"{stem} Correction", "kind": "photo", "settings": {}}, work / "correction.jpg"), before, start, target, 5, goals)
-    done = []
-    for look_id in pick_looks(before, 6):
+    # 1. the basics, 2. the people, 3. light on subject and sky, 4. the looks
+    now = balance.tones(base, lit); clear = balance.haze(now, before)
+    plain = {"name": f"{stem} Correction", "kind": "photo", "settings": {"effects.dehaze": clear} if clear else {}}
+    aim = balance.healthy(now, before, target, white)
+    if faces: aim[0] = min(aim[0], max(target, before["lit"] + FACE_MAX - faces[0]["L"]))
+    if clear: render_recipe(photo, work / "clear.jpg", plain, work, aspect, size); now = balance.tones(work / "clear.jpg", lit)
+    eff = balance.effects(photo, plain, work, aspect, size, lit, {False: now})[False]
+    def basics(moved, n):
+        r = plain | {"settings": balance.with_basics(plain["settings"], moved)}; img = work / f"basics{n}.jpg"
+        render_recipe(photo, img, r, work, aspect, size); return img, r
+    img, corr = balance.approach(basics, aim, eff, lit, (), before["channel_clip%"], 1.0 if before["L"]["p99"] > 85 else 2.0, how=balance.ALONE)[1:3]
+    corr = {k: v for k, v in corr["settings"].items() if k != "effects.dehaze"}
+    target = measure(img, lit)["lit"]  # what the basics reached is what the rest has to keep
+    goals = people_goals(faces, before, target); inside = "subject" in cut and bool(goals) and all(covers(cut["subject"], boxes[i]) for i in goals["up"])
+    if goals:
+        img = work / "correction.jpg"; shoot = shooter(plain, img); corr, _ = fit(shoot, before, corr, target, 4, goals); shoot(corr)
+    lab = oklab(img)[1] * 100; near = skin(img, boxes)[0]["L"] if boxes and "subject" in cut and covers(cut["subject"], boxes[0]) else None
+    extra = masks.light(lab[..., 0], (lab[..., 1] ** 2 + lab[..., 2] ** 2) ** 0.5, cut, near, white)
+    done = []; order = pick_looks(before, 6); corrected = img
+    for look_id in order:
         if len(done) == count: break
         look = load_recipe(looks_dir / f"{look_id}.json"); img = work / f"{look_id}.jpg"
-        rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": look["settings"]}
+        rec = {"name": f"{stem} {look['name']}", "kind": "photo", "group": f"Auto {look['name']}", "intent": look["intent"], "settings": dict(look["settings"])}
+        if clear: rec["settings"]["effects.dehaze"] = min(60, rec["settings"].get("effects.dehaze", 0) + clear)
         if look.get("bw"): rec["bw"] = True
-        shoot = shooter(rec, img)
+        shoot = shooter(rec, img, extra)
         s, _ = fit(shoot, before, corr, target, 4 if goals else 3, goals, bool(rec.get("bw")))
         m = shoot(s); w = [x for x in warnings(before, m, rec.get("bw")) if not x.startswith(("midtones", "dull", "flat"))]
-        if w and len(done) + 6 - pick_looks(before, 6).index(look_id) > count:  # others left to take its place
+        if w and len(done) + 6 - order.index(look_id) > count:  # others left to take its place
             print(f"  {stem}: skipped {look['name']} ({'; '.join(w)})"); continue
-        xmp, _ = write_xmp(shoot.recipe, out / "presets", aspect)
-        (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(shoot.recipe, indent=1), encoding="utf-8")
-        done.append({"look": look["name"], "preset": str(xmp), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w}
+        r = shoot.recipe; preset = save_preset(photo, r, out / "presets", aspect)
+        (out / "recipes" / f"{slug(rec['name'])}.json").write_text(json.dumps(r, indent=1), encoding="utf-8")
+        done.append({"look": look["name"], "preset": str(preset), "render": str(img), "exposure": s.get("light.exposure", 0), "lit": m["lit"], "warnings": w, "light": [x["name"] for x in r.get("masks", [])],
+                     "basics": {k: s[k] for k in balance.BASICS if s.get(k)}}
                     | ({"face": {k: round(v, 1) for k, v in m["faces"][0].items()}, "people": {k: v for k, v in s.items() if v and k.startswith(("skin.", "face."))}} if faces else {}))
-    return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "variants": done} | (
+    return {"photo": str(photo), "lit_before": before["lit"], "target": round(target, 1), "original": str(base), "corrected": str(corrected), "found": sorted(cut), "variants": done} | (
         {"faces": len(faces), "face_before": {k: round(v, 1) for k, v in faces[0].items()}, "coloured_light": goals["coloured_light"]} if faces else {})
 
 
@@ -624,14 +680,14 @@ def cmd_try(a):
     if len(set(names)) < len(names): raise RecipeError("two recipes share a name")
     with cf.ThreadPoolExecutor(max_workers=a.jobs) as ex:
         bases = list(ex.map(lambda p: baseline(p, out, a.size), a.photos))
+        cuts = {b: masks.find(b) for b in bases} if any(sh["type"] in masks.FOUND for r in recipes for m in r.get("masks", []) for sh in m["shapes"]) else dict.fromkeys(bases, {})
         def one(job):
             ph, base, r = job
             stem = slug(Path(ph).name); d = out / stem; d.mkdir(exist_ok=True)
             img = out / f"{stem}--{slug(r['name']) if r else 'auto'}.jpg"
             if r is None: render(ph, img, auto=True, size=a.size)
             else:
-                xmp, uid = write_xmp(r, d, aspect_of(base))
-                render(ph, img, xmp, uid, auto=a.auto, size=a.size)
+                render_recipe(ph, img, masks.fill(r, cuts[base]), d, aspect_of(base), a.size, a.auto)
             return img
         cols = ([None] if a.auto else []) + recipes
         imgs = list(ex.map(one, [(p, b, r) for p, b in zip(a.photos, bases) for r in cols]))
@@ -648,10 +704,9 @@ def cmd_try(a):
 
 def cmd_final(a):
     r = load_recipe(a.recipe); out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as t: aspect = aspect_of(baseline(a.photo, t, 400))
-    xmp, uid = write_xmp(r, out, aspect); img = out / f"{slug(Path(a.photo).stem)}--{slug(r['name'])}.jpg"
-    render(a.photo, img, xmp, uid, auto=a.auto)
-    print(xmp); print(img)
+    with tempfile.TemporaryDirectory() as t: base = baseline(a.photo, t, 1000); aspect = aspect_of(base); r = masks.fill(r, masks.find(base) if r.get("masks") else {})
+    img = out / f"{slug(Path(a.photo).stem)}--{slug(r['name'])}.jpg"
+    render_recipe(a.photo, img, r, out, aspect, auto=a.auto); print(save_preset(a.photo, r, out, aspect)); print(img)
 
 
 def main():

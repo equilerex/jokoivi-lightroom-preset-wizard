@@ -59,14 +59,14 @@ Each mask has `shapes`, combined in order, and `adjust`: exposure (±4 EV), cont
 
 | Shape | Fields |
 |---|---|
-| `sky`, `subject` | none |
+| `sky`, `subject`, `background` | none |
 | `linear` | `from` (full strength) and `to` (nothing), as `[x, y]` |
 | `radial` | `center` `[x, y]`, `radius` `[rx, ry]`, `feather` 0-100, `angle` |
 | `luminance` | `range` `[fade in, full, full, fade out]`, 0 to 1 |
 
 Positions are fractions of the photo: `[0, 0]` is top left. Every shape takes `op` (`add`, `subtract`, `intersect`) and `invert`.
 
-`sky` and `subject` are heuristics in LightCraft, not AI, and can grab the wrong area. Check the render. When one misses, intersect it with a `linear` or use a `radial`.
+`try`, `final` and `auto` find `sky`, `subject` and `background` in the photo themselves and leave the mask out when it isn't there. Check the render. When one misses, intersect it with a `linear` or use a `radial`. The saved preset is then an `.lcpreset` for that photo only. `build` has no photo, so there LightCraft's own rough guess is used: avoid these shapes in a look.
 
 ## LightCraft facts the wizard handles
 

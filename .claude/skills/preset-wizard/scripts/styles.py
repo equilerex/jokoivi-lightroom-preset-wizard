@@ -9,10 +9,11 @@ photos match a reference: the photo already edited by hand, or else the most typ
 import concurrent.futures as cf, json, os, re, tempfile
 from pathlib import Path
 
+import masks
 import wizard as w
+from balance import BASICS, approach, effects, tones, with_basics
 
 PRESET_EXT = {".xmp", ".lrtemplate", ".lcpreset", ".zip"}
-BASICS = ["light.exposure", "light.highlights", "light.shadows", "light.whites", "light.blacks", "color.vibrance"]
 SAMPLES = [0, 8, 16, 32, 48, 64, 96, 128, 160, 192, 224, 240, 255]
 IDENTITY = [[0, 0], [255, 255]]
 
@@ -216,38 +217,6 @@ def learn(paths, progress=lambda done, total: None):
 
 # ---------- one style on a set ----------
 
-SCALE = [0.5, 18, 18, 14, 14, 12]                 # what counts as a normal per-photo change, in BASICS order
-LIMIT = [2.0, 45, 45, 35, 35, 20]
-STEP = [0.4, -20, 20, 15, 15, 20]
-HOLD = [0.2, 3.0, 2.0, 3.0, 2.0, 4.0]              # how reluctantly each slider moves: brightness is exposure's job
-WEIGHT = [1.0, 0.35, 0.5, 0.45, 0.35, 0.35]        # key, darkest, shadows, lights, brightest, colour: subjects differ, so only the key must match
-
-
-def tones(img, lit, boxes):
-    import numpy as np
-    lab = w.oklab(img)[1] * 100; L = lab[..., 0]
-    key = float(np.median(L[lit])) if lit.shape == L.shape else float(np.median(L))
-    if boxes: key = 0.4 * key + 0.6 * w.skin(img, boxes[:1])[0]["L"]
-    return np.array([key, *np.percentile(L, [2, 15, 90, 99]), np.hypot(lab[..., 1], lab[..., 2]).mean()])
-
-
-def solve(J, miss, moved):
-    """The smallest set of basics changes that closes most of the gap. moved: what has been changed so far."""
-    import numpy as np
-    sc = np.array(SCALE); A = np.array(WEIGHT)[:, None] * J * sc; b = np.array(WEIGHT) * miss; lam = np.array(HOLD)
-    d = np.linalg.solve(A.T @ A + np.diag(lam), A.T @ b - lam * moved / sc) * sc
-    return np.clip(moved + d, -np.array(LIMIT), LIMIT)
-
-
-def with_basics(settings, moved, bw):
-    s = dict(settings)
-    for k, v in zip(BASICS, moved):
-        if bw and k == "color.vibrance": continue
-        lo, hi = w.FIELDS[k][1:]; v = round(min(hi, max(lo, s.get(k, 0) + float(v))), 2 if k == "light.exposure" else 0)
-        if v or k in s: s[k] = v
-    return s
-
-
 def is_raw(p): return Path(p).suffix.lower() in w.RAW_EXT
 
 
@@ -266,9 +235,8 @@ def match_set(items, style, out, hero=None, done=lambda i, result, error: None, 
         d = out / "renders" / f"{allp.index(p)}"; base = w.baseline(p, d, size); lit = w.lit_pixels(base); boxes = w.find_faces(base) or []
         return {"dir": d, "base": base, "lit": lit, "boxes": boxes, "before": w.measure(base), "aspect": w.aspect_of(base)}
     def shoot(p, s, name="edit"):
-        i = info[p]; img = i["dir"] / f"{name}.jpg"; r = recipe(p, s); has = r["settings"] or bw or "wb" in r
-        xmp, uid = w.write_xmp(r, i["dir"], i["aspect"]) if has else (None, None)
-        w.render(p, img, xmp, uid, size=size); return img, r
+        i = info[p]; img = i["dir"] / f"{name}.jpg"; r = recipe(p, s)
+        w.render_recipe(p, img, r, i["dir"], i["aspect"], size); return img, r
     def fail(p, e):
         if p in paths: done(paths.index(p), None, e)
     with cf.ThreadPoolExecutor(jobs) as ex:
@@ -288,36 +256,24 @@ def match_set(items, style, out, hero=None, done=lambda i, result, error: None, 
             base |= s
         i = info[lead]; img, _ = shoot(lead, base, "reference"); goal = tones(img, i["lit"], i["boxes"]); goal0 = tones(img, i["lit"], []); clip = w.measure(img)["channel_clip%"]
         # how strongly each slider acts, measured once on the reference
-        cmds = []; r = recipe(lead, base); files = []
-        if r["settings"] or bw or "wb" in r:
-            xmp, uid = w.write_xmp(r, i["dir"], i["aspect"]); cmds = [("preset.import", {"paths": [str(xmp.resolve())]}), ("preset.apply", {"id": f"user.xmp.{uid.lower()}"})]
-        steps = []
-        for k, (c, st) in enumerate(zip(BASICS, STEP)):
-            v0 = base.get(c, 0); lo, hi = w.FIELDS[c][1:]; st = st if lo <= v0 + st <= hi else -st; steps.append(st); f = (i["dir"] / f"step{k}.jpg").resolve(); f.unlink(missing_ok=True); files.append(f)
-            cmds += [("develop.set", {"values": {c: v0 + st}}), ("app.export", {"path": str(f), "quality": 92, "longEdge": size}), ("develop.set", {"values": {c: v0}})]
-        w.lc_rows(lead, *cmds)
-        jac = {b: np.array([(tones(f, i["lit"], b and i["boxes"]) - (goal if b else goal0)) / st for f, st in zip(files, steps)]).T for b in (True, False)}
+        jac = effects(lead, recipe(lead, base), i["dir"], i["aspect"], size, i["lit"], {True: goal, False: goal0}, i["boxes"])
         def one(p):
             if stop(): return None
             i = info[p]; faces = bool(i["boxes"] and info[lead]["boxes"]); boxes = i["boxes"] if faces else []; g = (goal if faces else goal0).copy()
             g[0] += 0.25 * (w.target_lit(i["before"]) - w.target_lit(info[lead]["before"]))  # a darker scene stays a little darker
-            moved = np.zeros(6); ref_clip = max(i["before"]["channel_clip%"], clip); best = None
-            top = 1.4 if i["before"]["L"]["p99"] > 70 else 2.0; hold = 0.0
-            for n in range(1 if p == lead else 4):
-                img, r = shoot(p, with_basics(base, moved, bw), f"try{n}"); t = tones(img, i["lit"], boxes); m = w.measure(img, i["lit"]); miss = g - t
-                blown = m["channel_clip%"] > ref_clip + 2; score = float(np.abs(np.array(WEIGHT) * miss).sum()) + (15 if blown else 0)
-                if best is None or score < best[0]: best = (score, moved.copy(), img, r, m, float(miss[0]))
-                if abs(miss[0]) < 1.2 and n and not blown: break
-                if blown: hold += 0.2
-                moved = solve(jac[faces], miss, moved); moved[0] = min(top, moved[0]) - hold
-                if hold: moved[1] = max(-LIMIT[1], moved[1] - 40 * hold)
-            _, moved, img, r, m, left = best
-            xmp, _ = w.write_xmp(r | {"name": f"{allp.index(p) + 1} {r['name']}"}, out / "presets", i["aspect"]); rec = out / "recipes" / (xmp.stem + ".json")
-            rec.write_text(json.dumps(r | {"name": f"{allp.index(p) + 1} {r['name']}"}, indent=1), encoding="utf-8")
+            ref_clip = max(i["before"]["channel_clip%"], clip); top = 1.4 if i["before"]["L"]["p99"] > 70 else 2.0
+            moved, img, r, m, left = approach(lambda mv, n: shoot(p, with_basics(base, mv, bw), f"try{n}"), g, jac[faces], i["lit"], boxes, ref_clip, top, 1 if p == lead else 4)
+            if not hero:  # the person's own edit is the whole edit; a style leaves the light on subject and sky to us
+                cut = masks.find(i["base"]); lab = w.oklab(img)[1] * 100
+                near = w.skin(img, i["boxes"])[0]["L"] if i["boxes"] and "subject" in cut and w.covers(cut["subject"], i["boxes"][0]) else None
+                extra = masks.light(lab[..., 0], np.hypot(lab[..., 1], lab[..., 2]), cut, near, masks.studio(w.oklab(i["base"])[1][..., 0] * 100, cut))
+                if extra: r = masks.fill(r | {"masks": extra}, cut); img = i["dir"] / "lit.jpg"; w.render_recipe(p, img, r, i["dir"], i["aspect"], size); m = w.measure(img, i["lit"])
+            r = r | {"name": f"{allp.index(p) + 1} {r['name']}"}; xmp = w.save_preset(p, r, out / "presets", i["aspect"]); rec = out / "recipes" / (xmp.stem + ".json")
+            rec.write_text(json.dumps(r, indent=1), encoding="utf-8")
             warn = [x for x in w.warnings(i["before"], m, bw) if x.startswith(("blown", "clipped"))] if m["channel_clip%"] > ref_clip + 3 else []  # not what the reference does too
             if abs(left) > 6: warn.append("brightness doesn't fully match the set")
             return {"photo": p, "original": str(i["base"]), "faces": len(i["boxes"]), "variants": [{"look": style["name"], "preset": str(xmp), "recipe": str(rec), "aspect": i["aspect"], "render": str(img), "warnings": warn,
-                    "reference": p == lead, "basics": {k: float(round(v, 2 if k == "light.exposure" else 0)) for k, v in zip(BASICS, moved) if abs(v) >= (0.04 if k == "light.exposure" else 1) and not (bw and k == "color.vibrance")}}]}
+                    "reference": p == lead, "light": [x["name"] for x in r.get("masks", [])], "basics": {k: float(round(v, 2 if k == "light.exposure" else 0)) for k, v in zip(BASICS, moved) if abs(v) >= (0.04 if k == "light.exposure" else 1) and not (bw and k == "color.vibrance")}}]}
         futs = {ex.submit(one, p): p for p in ok}
         for f in cf.as_completed(futs):
             p = futs[f]
